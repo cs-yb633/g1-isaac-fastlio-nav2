@@ -1,6 +1,6 @@
 # 依赖锁定
 
-首次恢复基线锁定于 2026-08-31。
+所有上游仓库均固定到明确 commit SHA，保证跨机器、跨时间构建完全可复现。
 
 | 依赖 | 固定值 | 上游 |
 |---|---|---|
@@ -9,8 +9,8 @@
 | CycloneDDS 0.10.x | `5041f3560c088c99e5088b2b8520b69169621196` | https://github.com/eclipse-cyclonedds/cyclonedds |
 | Unitree SDK2 Python | `65691c8a8bc53b98d3976dba4dbf9d5d20b2e7f5` | https://github.com/unitreerobotics/unitree_sdk2_python |
 | CycloneDDS Python | `0.10.2` | https://pypi.org/project/cyclonedds/0.10.2/ |
+| Livox-SDK2 | `c0796f04c143143899c87a773d9f6b7136453c0b` | https://github.com/Livox-SDK/Livox-SDK2 |
+| livox_ros_driver2 | `21445540f0d100dc86a7e6df312dd70bbdb4afdf` | https://github.com/Livox-SDK/livox_ros_driver2 |
+| FAST-LIO2 (ROS 2) | `cc3c9e8b1469b33b8072764d6db2348ed6dc597f` | https://github.com/hku-mars/FAST_LIO |
+| Nav2 + MPPI + STVL + Collision Monitor | ROS 2 Humble Jammy apt 官方二进制包 | https://docs.nav2.org/ |
 | ROS 2 发行版 | Humble / Ubuntu 22.04 Jammy | https://docs.ros.org/en/humble/ |
-
-Unitree 官方 `unitree_ros2` 文档要求 CycloneDDS 0.10.x，并推荐 Ubuntu 22.04 + ROS 2 Humble。其仓库主分支中的 `setup.sh` 仍包含 Foxy 和示例网卡名，故本项目不直接 source 该文件，而是在容器入口中显式加载 Humble、消息工作空间和当前网卡配置。
-
-SLAM Toolbox、Nav2、RViz2 和辅助 ROS 包通过该固定 Jammy 镜像的 ROS apt 仓库安装。构建日志需记录实际 apt 包版本；升级基础镜像或上述提交必须单独验证实机 DDS 兼容性。

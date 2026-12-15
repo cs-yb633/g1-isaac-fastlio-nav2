@@ -1,0 +1,57 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Enabled: true
+      Name: Grid
+      Plane Cell Count: 40
+    - Class: rviz_default_plugins/TF
+      Enabled: true
+      Name: TF
+      Show Names: true
+      Show Axes: true
+    - Class: rviz_default_plugins/PointCloud2
+      Enabled: true
+      Name: FastLioMap3D
+      Topic:
+        Value: /Laser_map
+        Reliability Policy: Best Effort
+      Size (m): 0.04
+      Color Transformer: AxisColor
+      Axis: Z
+    - Class: rviz_default_plugins/PointCloud2
+      Enabled: true
+      Name: ObstacleCloud3D
+      Topic:
+        Value: /g1/obstacle_cloud
+        Reliability Policy: Reliable
+      Size (m): 0.05
+      Color: 255; 90; 40
+    - Class: rviz_default_plugins/Path
+      Enabled: true
+      Name: FastLioPath
+      Topic:
+        Value: /path
+      Color: 0; 230; 140
+  Global Options:
+    Background Color: 28; 32; 40
+    Fixed Frame: odom
+    Frame Rate: 30
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 8.5
+      Name: Orbit
+      Pitch: 0.65
+      Target Frame: base_footprint
+      Yaw: 0.8
+Window Geometry:
+  Height: 900
+  Width: 1400

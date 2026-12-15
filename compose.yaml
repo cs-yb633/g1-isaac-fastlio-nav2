@@ -4,12 +4,14 @@ services:
       context: .
       dockerfile: docker/Dockerfile
       args:
-        LOCAL_UID: "${LOCAL_UID:-1001}"
-        LOCAL_GID: "${LOCAL_GID:-1001}"
+        LOCAL_UID: "${LOCAL_UID:-1000}"
+        LOCAL_GID: "${LOCAL_GID:-1000}"
     image: g1-nav:humble
     network_mode: host
+    ipc: host
     environment:
       DISPLAY: "${DISPLAY:-:0}"
+      QT_X11_NO_MITSHM: "1"
       G1_NETWORK_INTERFACE: "${G1_NETWORK_INTERFACE:-enp6s0}"
       ROS_DOMAIN_ID: "${ROS_DOMAIN_ID:-0}"
     volumes:
@@ -19,4 +21,3 @@ services:
     stdin_open: true
     tty: true
     command: bash
-

@@ -8,4 +8,10 @@ install(
   PATTERN "__pycache__" EXCLUDE
   PATTERN "*.pyc" EXCLUDE
 )
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_bringup_configs test/test_bringup_configs.py)
+endif()
+
 ament_package()

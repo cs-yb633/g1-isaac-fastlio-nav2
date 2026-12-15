@@ -1,10 +1,10 @@
-"""Broadcast a planar navigation TF decomposition of /dog_odom."""
+"""Validate /dog_odom and publish planar TF + /odom for real-robot SLAM and Nav2."""
 
-import rclpy
 from geometry_msgs.msg import TransformStamped
 from nav_msgs.msg import Odometry
+import rclpy
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from tf2_ros import TransformBroadcaster
 
 from .odom_validation import (
@@ -21,6 +21,25 @@ from .startup_qualification import (
     StartupQualification,
 )
 
+# Conservative planar odometry diagonal covariances for Nav2 consumers.
+_PLANAR_POSE_COVARIANCE = [
+    0.02, 0.0, 0.0, 0.0, 0.0, 0.0,
+    0.0, 0.02, 0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 1e6, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 1e6, 0.0, 0.0,
+    0.0, 0.0, 0.0, 0.0, 1e6, 0.0,
+    0.0, 0.0, 0.0, 0.0, 0.0, 0.05,
+]
+
+_PLANAR_TWIST_COVARIANCE = [
+    0.02, 0.0, 0.0, 0.0, 0.0, 0.0,
+    0.0, 0.02, 0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 1e6, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 1e6, 0.0, 0.0,
+    0.0, 0.0, 0.0, 0.0, 1e6, 0.0,
+    0.0, 0.0, 0.0, 0.0, 0.0, 0.05,
+]
+
 
 class G1OdomTfNode(Node):
     def __init__(self):
@@ -29,6 +48,8 @@ class G1OdomTfNode(Node):
         self.declare_parameter("odom_frame", DEFAULT_ODOM_FRAME)
         self.declare_parameter("source_child_frame", DEFAULT_CHILD_FRAME)
         self.declare_parameter("base_frame", "base_footprint")
+        self.declare_parameter("publish_planar_odom", True)
+        self.declare_parameter("planar_odom_topic", "/odom")
         self.declare_parameter(
             "quaternion_norm_tolerance", DEFAULT_QUATERNION_NORM_TOLERANCE
         )
@@ -41,6 +62,9 @@ class G1OdomTfNode(Node):
         self._odom_frame = self.get_parameter("odom_frame").value
         self._source_child_frame = self.get_parameter("source_child_frame").value
         self._base_frame = self.get_parameter("base_frame").value
+        self._publish_planar_odom = bool(
+            self.get_parameter("publish_planar_odom").value
+        )
         self._norm_tolerance = self.get_parameter("quaternion_norm_tolerance").value
         self._max_abs_position_m = self.get_parameter("max_abs_position_m").value
         for parameter_name, frame in (
@@ -66,6 +90,19 @@ class G1OdomTfNode(Node):
         self._previous_valid_stamp_ns = None
 
         self._broadcaster = TransformBroadcaster(self)
+        self._odom_publisher = None
+        if self._publish_planar_odom:
+            reliable_qos = QoSProfile(
+                depth=10,
+                reliability=ReliabilityPolicy.RELIABLE,
+                durability=DurabilityPolicy.VOLATILE,
+            )
+            self._odom_publisher = self.create_publisher(
+                Odometry,
+                self.get_parameter("planar_odom_topic").value,
+                reliable_qos,
+            )
+
         self._subscription = self.create_subscription(
             Odometry,
             self.get_parameter("odom_topic").value,
@@ -105,6 +142,29 @@ class G1OdomTfNode(Node):
         message.transform.rotation.z = transform.rotation[2]
         message.transform.rotation.w = transform.rotation[3]
         return message
+
+    def _to_planar_odom_message(self, source_message, odom_to_base):
+        odom = Odometry()
+        odom.header.stamp = source_message.header.stamp
+        odom.header.frame_id = self._odom_frame
+        odom.child_frame_id = self._base_frame
+        odom.pose.pose.position.x = odom_to_base.translation[0]
+        odom.pose.pose.position.y = odom_to_base.translation[1]
+        odom.pose.pose.position.z = 0.0
+        odom.pose.pose.orientation.x = odom_to_base.rotation[0]
+        odom.pose.pose.orientation.y = odom_to_base.rotation[1]
+        odom.pose.pose.orientation.z = odom_to_base.rotation[2]
+        odom.pose.pose.orientation.w = odom_to_base.rotation[3]
+        odom.pose.covariance = list(_PLANAR_POSE_COVARIANCE)
+
+        odom.twist.twist.linear.x = source_message.twist.twist.linear.x
+        odom.twist.twist.linear.y = source_message.twist.twist.linear.y
+        odom.twist.twist.linear.z = 0.0
+        odom.twist.twist.angular.x = 0.0
+        odom.twist.twist.angular.y = 0.0
+        odom.twist.twist.angular.z = source_message.twist.twist.angular.z
+        odom.twist.covariance = list(_PLANAR_TWIST_COVARIANCE)
+        return odom
 
     def _on_odometry(self, message):
         pose = message.pose.pose
@@ -167,6 +227,11 @@ class G1OdomTfNode(Node):
                 ),
             ]
         )
+
+        if self._odom_publisher is not None:
+            self._odom_publisher.publish(
+                self._to_planar_odom_message(message, odom_to_base)
+            )
 
 
 def main(args=None):

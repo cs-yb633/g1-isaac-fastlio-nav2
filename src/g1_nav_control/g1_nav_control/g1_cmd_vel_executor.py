@@ -1,18 +1,28 @@
-"""Receive /cmd_vel and execute it only through explicit safety gates."""
+"""Receive /cmd_vel and execute it safely on real G1 through explicit safety gates."""
+
+import json
 
 from geometry_msgs.msg import Twist
 import rclpy
 from rclpy.node import Node
+from std_msgs.msg import Bool, String
 
-from .loco_command_sink import LocoCommandSink
-from .velocity_safety import safe_velocity, VelocityWatchdog
+from .loco_command_sink import DEFAULT_ALLOWED_FSM_IDS, LocoCommandSink
+from .velocity_safety import (
+    STOPPED,
+    VelocityRamp,
+    VelocityWatchdog,
+    apply_deadband,
+    safe_velocity,
+)
 
 
 class G1CmdVelExecutor(Node):
-    """Guarded ROS 2 Twist executor for the G1 LocoClient."""
+    """Guarded ROS 2 Twist executor with ramping, deadband, watchdog, and E-stop."""
 
-    LOG_INTERVAL_SECONDS = 0.2
-    WATCHDOG_TIMER_SECONDS = 0.05
+    LOG_INTERVAL_SECONDS = 0.5
+    CONTROL_LOOP_SECONDS = 0.05  # 20 Hz deterministic safety/ramp loop
+    STATUS_PERIOD_SECONDS = 0.5
 
     def __init__(self) -> None:
         super().__init__("g1_cmd_vel_executor")
@@ -20,10 +30,24 @@ class G1CmdVelExecutor(Node):
         self.declare_parameter("dry_run", True)
         self.declare_parameter("network_interface", "enp6s0")
         self.declare_parameter("enable_motion", False)
-        self.declare_parameter("max_vx", 0.20)
+        self.declare_parameter("cmd_vel_topic", "/cmd_vel")
+        self.declare_parameter("e_stop_topic", "/g1/e_stop")
+        self.declare_parameter("status_topic", "/g1/motion_status")
+        self.declare_parameter("max_vx", 0.30)
         self.declare_parameter("max_vy", 0.0)
-        self.declare_parameter("max_wz", 0.40)
-        self.declare_parameter("cmd_timeout", 0.3)
+        self.declare_parameter("max_wz", 0.50)
+        self.declare_parameter("deadband_vx", 0.02)
+        self.declare_parameter("deadband_vy", 0.02)
+        self.declare_parameter("deadband_wz", 0.03)
+        self.declare_parameter("max_acc_x", 0.50)
+        self.declare_parameter("max_dec_x", 1.00)
+        self.declare_parameter("max_acc_y", 0.30)
+        self.declare_parameter("max_dec_y", 0.60)
+        self.declare_parameter("max_acc_wz", 0.80)
+        self.declare_parameter("max_dec_wz", 1.60)
+        self.declare_parameter("cmd_timeout", 0.35)
+        self.declare_parameter("fsm_check_interval", 0.5)
+        self.declare_parameter("allowed_fsm_ids", list(DEFAULT_ALLOWED_FSM_IDS))
 
         self._dry_run = self.get_parameter("dry_run").value
         self._enable_motion = self.get_parameter("enable_motion").value
@@ -36,7 +60,12 @@ class G1CmdVelExecutor(Node):
         self._max_vx = float(self.get_parameter("max_vx").value)
         self._max_vy = float(self.get_parameter("max_vy").value)
         self._max_wz = float(self.get_parameter("max_wz").value)
+        self._deadband_vx = float(self.get_parameter("deadband_vx").value)
+        self._deadband_vy = float(self.get_parameter("deadband_vy").value)
+        self._deadband_wz = float(self.get_parameter("deadband_wz").value)
         timeout = float(self.get_parameter("cmd_timeout").value)
+        fsm_check_interval = float(self.get_parameter("fsm_check_interval").value)
+        allowed_fsm_ids = self.get_parameter("allowed_fsm_ids").value
 
         # Validate configuration before creating ROS entities.
         safe_velocity(
@@ -47,33 +76,108 @@ class G1CmdVelExecutor(Node):
             max_vy=self._max_vy,
             max_wz=self._max_wz,
         )
+        apply_deadband(
+            STOPPED,
+            deadband_vx=self._deadband_vx,
+            deadband_vy=self._deadband_vy,
+            deadband_wz=self._deadband_wz,
+        )
+        self._ramp = VelocityRamp(
+            max_acc_x=float(self.get_parameter("max_acc_x").value),
+            max_dec_x=float(self.get_parameter("max_dec_x").value),
+            max_acc_y=float(self.get_parameter("max_acc_y").value),
+            max_dec_y=float(self.get_parameter("max_dec_y").value),
+            max_acc_wz=float(self.get_parameter("max_acc_wz").value),
+            max_dec_wz=float(self.get_parameter("max_dec_wz").value),
+        )
         self._watchdog = VelocityWatchdog(timeout)
         self._command_sink = LocoCommandSink(
             dry_run=self._dry_run,
             enable_motion=self._enable_motion,
             network_interface=network_interface,
             command_duration=timeout,
+            allowed_fsm_ids=allowed_fsm_ids,
+            fsm_check_interval=fsm_check_interval,
         )
+        self._e_stop = False
+        self._motion_active = False
+        self._last_result = "idle"
         self._last_command_log_time = float("-inf")
+        self._last_tick_time = self._now_seconds()
 
         if self._command_sink.current_fsm_id is not None:
             self.get_logger().info(
-                f"Current G1 FSM: {self._command_sink.current_fsm_id}"
+                f"Current G1 FSM: {self._command_sink.current_fsm_id} "
+                f"(allowed: {list(self._command_sink.allowed_fsm_ids)})"
             )
-        if not self._dry_run and not self._enable_motion:
+        if self._dry_run:
+            self.get_logger().info("DRY-RUN MODE: Unitree SDK is not initialized")
+        elif not self._enable_motion:
             self.get_logger().warning(
                 "MOTION DISABLED: velocity commands cannot reach SetVelocity"
             )
+        else:
+            self.get_logger().warning(
+                f"LIVE MOTION ARMED: max_vx={self._max_vx:.2f} "
+                f"max_vy={self._max_vy:.2f} max_wz={self._max_wz:.2f} "
+                f"timeout={timeout:.2f}s"
+            )
 
+        self._status_pub = self.create_publisher(
+            String, self.get_parameter("status_topic").value, 10
+        )
         self._subscription = self.create_subscription(
-            Twist, "/cmd_vel", self._on_cmd_vel, 10
+            Twist, self.get_parameter("cmd_vel_topic").value, self._on_cmd_vel, 10
+        )
+        self._estop_sub = self.create_subscription(
+            Bool, self.get_parameter("e_stop_topic").value, self._on_e_stop, 10
         )
         self._timer = self.create_timer(
-            self.WATCHDOG_TIMER_SECONDS, self._on_watchdog
+            self.CONTROL_LOOP_SECONDS, self._on_control_tick
+        )
+        self._status_timer = self.create_timer(
+            self.STATUS_PERIOD_SECONDS, self._publish_status
         )
 
     def _now_seconds(self) -> float:
         return self.get_clock().now().nanoseconds / 1_000_000_000.0
+
+    def _format_prefix(self, result: str) -> str:
+        if result == "dry_run":
+            return "DRY-RUN"
+        if result == "motion_disabled":
+            return "MOTION DISABLED"
+        if result == "fsm_rejected":
+            return f"FSM {self._command_sink.current_fsm_id} REJECTED"
+        if result == "error":
+            return "SDK ERROR"
+        if result == "stopped":
+            return "COMMAND STOP"
+        return "COMMAND SENT"
+
+    def _safe_stop_robot(self, reason: str) -> None:
+        self._watchdog.force_stop()
+        self._ramp.reset()
+        try:
+            result = self._command_sink.stop()
+        except Exception as error:  # noqa: BLE001
+            self._last_result = "error"
+            self.get_logger().error(
+                f"Failed to send stop during {reason}: {error}",
+                throttle_duration_sec=1.0,
+            )
+            return
+        self._last_result = result
+        self._motion_active = False
+        self.get_logger().warning(f"{self._format_prefix(result)} ({reason})")
+
+    def _on_e_stop(self, msg: Bool) -> None:
+        if msg.data and not self._e_stop:
+            self._e_stop = True
+            self._safe_stop_robot("E-STOP ENGAGED")
+        elif not msg.data and self._e_stop:
+            self._e_stop = False
+            self.get_logger().warning("E-STOP CLEARED: awaiting new /cmd_vel")
 
     def _on_cmd_vel(self, msg: Twist) -> None:
         velocity = safe_velocity(
@@ -87,37 +191,82 @@ class G1CmdVelExecutor(Node):
         if velocity is None:
             self.get_logger().warning("Rejected /cmd_vel containing NaN or Inf")
             return
+        if self._e_stop:
+            self.get_logger().warning(
+                "E-STOP active: ignoring /cmd_vel", throttle_duration_sec=2.0
+            )
+            return
 
+        velocity = apply_deadband(
+            velocity,
+            deadband_vx=self._deadband_vx,
+            deadband_vy=self._deadband_vy,
+            deadband_wz=self._deadband_wz,
+        )
         now = self._now_seconds()
         self._watchdog.accept(velocity, now)
-        result = self._command_sink.apply(velocity)
-        if now - self._last_command_log_time >= self.LOG_INTERVAL_SECONDS:
-            if result == "dry_run":
-                prefix = "DRY-RUN"
-            elif result == "motion_disabled":
-                prefix = "MOTION DISABLED"
-            elif result == "fsm_rejected":
-                prefix = f"FSM {self._command_sink.current_fsm_id} REJECTED"
+
+    def _on_control_tick(self) -> None:
+        now = self._now_seconds()
+        dt = max(0.0, min(now - self._last_tick_time, 0.25))
+        self._last_tick_time = now
+
+        if self._e_stop:
+            return
+
+        if self._watchdog.check(now):
+            if self._motion_active or not self._ramp.current.is_zero:
+                self._safe_stop_robot("watchdog STOP")
+            return
+
+        desired = self._watchdog.desired
+        if desired.is_zero and not self._motion_active and self._ramp.current.is_zero:
+            return
+
+        ramped = self._ramp.step(desired, dt)
+        try:
+            if ramped.is_zero and desired.is_zero:
+                result = self._command_sink.stop()
+                self._motion_active = False
             else:
-                prefix = "COMMAND SENT"
+                result = self._command_sink.apply(ramped)
+                self._motion_active = True
+        except Exception as error:  # noqa: BLE001
+            self._last_result = "error"
+            self._ramp.reset()
+            self._motion_active = False
+            self.get_logger().error(
+                f"Unitree SDK velocity error: {error}",
+                throttle_duration_sec=1.0,
+            )
+            return
+
+        self._last_result = result
+        if now - self._last_command_log_time >= self.LOG_INTERVAL_SECONDS:
             self.get_logger().info(
-                f"{prefix} vx={velocity.vx:.3f} "
-                f"vy={velocity.vy:.3f} wz={velocity.wz:.3f}"
+                f"{self._format_prefix(result)} "
+                f"vx={ramped.vx:.3f} vy={ramped.vy:.3f} wz={ramped.wz:.3f}"
             )
             self._last_command_log_time = now
 
-    def _on_watchdog(self) -> None:
-        if self._watchdog.check(self._now_seconds()):
-            result = self._command_sink.apply(self._watchdog.desired)
-            if result == "dry_run":
-                prefix = "DRY-RUN"
-            elif result == "motion_disabled":
-                prefix = "MOTION DISABLED"
-            elif result == "fsm_rejected":
-                prefix = f"FSM {self._command_sink.current_fsm_id} REJECTED"
-            else:
-                prefix = "COMMAND SENT"
-            self.get_logger().info(f"{prefix} watchdog STOP")
+    def _publish_status(self) -> None:
+        payload = {
+            "dry_run": self._dry_run,
+            "enable_motion": self._enable_motion,
+            "e_stop": self._e_stop,
+            "fsm_id": self._command_sink.current_fsm_id,
+            "allowed_fsm_ids": list(self._command_sink.allowed_fsm_ids),
+            "last_result": self._last_result,
+            "vx": round(self._ramp.current.vx, 4),
+            "vy": round(self._ramp.current.vy, 4),
+            "wz": round(self._ramp.current.wz, 4),
+        }
+        msg = String()
+        msg.data = json.dumps(payload, sort_keys=True)
+        self._status_pub.publish(msg)
+
+    def shutdown_stop(self) -> None:
+        self._safe_stop_robot("executor shutdown")
 
 
 def main(args=None) -> None:
@@ -130,6 +279,7 @@ def main(args=None) -> None:
         pass
     finally:
         if node is not None:
+            node.shutdown_stop()
             node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

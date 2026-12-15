@@ -1,0 +1,22 @@
+# Unitree G1 (29DoF Rev 1.0) nominal Mid-360 extrinsic profiles.
+# Run `ros2 run g1_nav_adapter g1_lidar_check` on the live robot to verify
+# whether your onboard Mid-360 driver outputs inverted (roll=pi) or upright points.
+profiles:
+  g1_29dof_rev_1_0_inverted:
+    parent_frame: robot_center
+    child_frame: livox_frame
+    x: -0.00368
+    y: 0.00003
+    z: 0.472434
+    roll: 3.141592653589793
+    pitch: 0.05112069379091391
+    yaw: 0.0
+  g1_29dof_rev_1_0_upright:
+    parent_frame: robot_center
+    child_frame: livox_frame
+    x: -0.00368
+    y: 0.00003
+    z: 0.472434
+    roll: 0.0
+    pitch: 0.05112069379091391
+    yaw: 0.0

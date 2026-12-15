@@ -1,9 +1,10 @@
 <?xml version="1.0"?>
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="g1_navigation_frames">
   <!--
-    Intentionally contains only the planar navigation root. robot_center and
-    livox_frame are omitted until their physical meanings and extrinsic are
-    verified. The odometry adapter supplies the dynamic robot_center residual.
+    Planar navigation root for Unitree G1 (29DoF Rev 1.0 nominal geometry).
+    Dynamic transforms odom -> base_footprint -> robot_center are published by
+    g1_odom_tf_node from /dog_odom. Static robot_center -> livox_frame is
+    selected via extrinsic_profile in g1_nav_bringup/config/g1_extrinsics.yaml.
   -->
   <link name="base_footprint"/>
 </robot>
