@@ -1,10 +1,14 @@
 """Receive /cmd_vel and execute it safely on real G1 through explicit safety gates."""
 
 import json
+import math
+import time
 
 from geometry_msgs.msg import Twist
 import rclpy
 from rclpy.node import Node
+from rclpy.time import Time
+from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, String
 
 from .loco_command_sink import DEFAULT_ALLOWED_FSM_IDS, LocoCommandSink
@@ -99,6 +103,16 @@ class G1CmdVelExecutor(Node):
             allowed_fsm_ids=allowed_fsm_ids,
             fsm_check_interval=fsm_check_interval,
         )
+        self._require_localization = self.declare_parameter("require_localization", False).value
+        self._health_stamp = 0
+        self._health_received = 0
+        self._health_ok = False
+        self._scan_stamp = 0
+        if self._require_localization:
+            self._scan_sub = self.create_subscription(LaserScan, "/scan", self._on_scan, 1)
+            self._health_sub = self.create_subscription(
+                String, "/g1/localization_status", self._on_health, 1
+            )
         self._e_stop = False
         self._motion_active = False
         self._last_result = "idle"
@@ -127,7 +141,7 @@ class G1CmdVelExecutor(Node):
             String, self.get_parameter("status_topic").value, 10
         )
         self._subscription = self.create_subscription(
-            Twist, self.get_parameter("cmd_vel_topic").value, self._on_cmd_vel, 10
+            Twist, self.get_parameter("cmd_vel_topic").value, self._on_cmd_vel, 1
         )
         self._estop_sub = self.create_subscription(
             Bool, self.get_parameter("e_stop_topic").value, self._on_e_stop, 10
@@ -179,7 +193,53 @@ class G1CmdVelExecutor(Node):
             self._e_stop = False
             self.get_logger().warning("E-STOP CLEARED: awaiting new /cmd_vel")
 
+    def _on_scan(self, msg: LaserScan) -> None:
+        # Humble Collision Monitor ignores expired sources and can pass velocity through.
+        stamp = Time.from_msg(msg.header.stamp).nanoseconds
+        if (msg.header.frame_id != "base_footprint" or stamp <= self._scan_stamp
+                or len(msg.ranges) * msg.angle_increment < 2 * math.pi - 0.02
+                or not any(math.isfinite(r) and msg.range_min <= r <= msg.range_max
+                           for r in msg.ranges)):
+            self._scan_stamp = 0
+        else:
+            self._scan_stamp = stamp
+        self._check_localization()
+
+    def _on_health(self, msg: String) -> None:
+        try:
+            data = json.loads(msg.data)
+            stamp = data["stamp_ns"]
+            self._health_ok = (
+                type(stamp) is int and stamp > self._health_stamp
+                and data["state"] in ("TRACKING", "DEGRADED")
+                and data["localized"] is True and data["tf_valid"] is True
+            )
+            if type(stamp) is int and self._health_stamp < stamp <= self.get_clock().now().nanoseconds:
+                self._health_stamp = stamp
+            else:
+                self._health_ok = False
+        except (ValueError, KeyError, TypeError):
+            self._health_ok = False
+        self._health_received = time.monotonic_ns()
+        self._check_localization()
+
+    def _check_localization(self) -> bool:
+        if not self._require_localization:
+            return True
+        now = self.get_clock().now().nanoseconds
+        if (self._health_ok and self._scan_stamp > 0
+                and 0 <= now - self._scan_stamp <= 350_000_000
+                and 0 <= now - self._health_stamp <= 350_000_000
+                and time.monotonic_ns() - self._health_received <= 350_000_000):
+            return True
+        self._health_ok = False
+        if self._motion_active or not self._watchdog.desired.is_zero or not self._ramp.current.is_zero:
+            self._safe_stop_robot("localization or collision scan unavailable")
+        return False
+
     def _on_cmd_vel(self, msg: Twist) -> None:
+        if not self._check_localization():
+            return
         velocity = safe_velocity(
             msg.linear.x,
             msg.linear.y,
@@ -204,6 +264,11 @@ class G1CmdVelExecutor(Node):
             deadband_wz=self._deadband_wz,
         )
         now = self._now_seconds()
+        if self._require_localization and velocity.is_zero:
+            # A Collision Monitor stop must not coast through the deceleration ramp.
+            if self._motion_active or not self._watchdog.desired.is_zero:
+                self._safe_stop_robot("navigation zero command")
+            return
         self._watchdog.accept(velocity, now)
 
     def _on_control_tick(self) -> None:
@@ -211,7 +276,7 @@ class G1CmdVelExecutor(Node):
         dt = max(0.0, min(now - self._last_tick_time, 0.25))
         self._last_tick_time = now
 
-        if self._e_stop:
+        if self._e_stop or not self._check_localization():
             return
 
         if self._watchdog.check(now):

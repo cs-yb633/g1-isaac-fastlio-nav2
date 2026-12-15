@@ -24,7 +24,6 @@ def _build_3d_mapping_nodes(context):
             f"Unknown extrinsic_profile '{profile}'. Valid: {sorted(extrinsics.keys())}"
         )
     ext = extrinsics[profile]
-    invert_roll = abs(float(ext["roll"])) > 1.5
     fastlio_cfg = str(share_dir / "config" / "fast_lio_mid360.yaml")
     pc_cfg = str(share_dir / "config" / "pointcloud_to_laserscan.yaml")
     sf_cfg = str(share_dir / "config" / "g1_scan_filter.yaml")
@@ -51,6 +50,7 @@ def _build_3d_mapping_nodes(context):
             name="g1_fastlio_odom_bridge",
             output="screen",
             parameters=[
+                fastlio_cfg,
                 {
                     "sensor_x": float(ext["x"]),
                     "sensor_y": float(ext["y"]),
@@ -85,8 +85,6 @@ def _build_3d_mapping_nodes(context):
                 {
                     "input_topic": "/utlidar/cloud_livox_mid360",
                     "output_topic": "/g1/obstacle_cloud",
-                    "invert_roll_pi": invert_roll,
-                    "pitch_rad": float(ext["pitch"]),
                 }
             ],
         ),

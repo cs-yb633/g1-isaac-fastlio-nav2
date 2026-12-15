@@ -42,7 +42,11 @@ class G1FastLioOdomBridgeNode(Node):
         self._base_frame = str(self.get_parameter("base_frame").value)
         self._center_frame = str(self.get_parameter("center_frame").value)
 
+        if self.declare_parameter("mapping.extrinsic_est_en", True).value:
+            raise ValueError("Bridge requires fixed FAST-LIO mapping extrinsics")
         self._bridge = FastLioOdomBridge(
+            imu_to_lidar_xyz=self.declare_parameter("mapping.extrinsic_T", [float("nan")] * 3).value,
+            imu_to_lidar_rotation=self.declare_parameter("mapping.extrinsic_R", [float("nan")] * 9).value,
             base_to_lidar_xyz=(
                 float(self.get_parameter("sensor_x").value),
                 float(self.get_parameter("sensor_y").value),
@@ -90,6 +94,9 @@ class G1FastLioOdomBridgeNode(Node):
         return msg
 
     def _on_odom(self, msg: Odometry) -> None:
+        if msg.header.frame_id != "camera_init" or msg.child_frame_id != "body":
+            self.get_logger().warning("Unexpected FAST-LIO frames", throttle_duration_sec=5.0)
+            return
         stamp_sec = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         p = msg.pose.pose.position
         q = msg.pose.pose.orientation

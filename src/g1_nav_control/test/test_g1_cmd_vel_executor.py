@@ -66,3 +66,72 @@ def test_executor_estop_and_exception_resilience():
     finally:
         node.destroy_node()
         rclpy.shutdown()
+
+
+def test_localization_loss_timeout_and_no_command_replay():
+    import json
+    from std_msgs.msg import String
+    rclpy.init(args=["--ros-args", "-p", "require_localization:=true"])
+    node = G1CmdVelExecutor()
+    sink = node._command_sink = _FaultySink()
+    cmd = Twist()
+    cmd.linear.x = 0.2
+
+    def scan():
+        from sensor_msgs.msg import LaserScan
+        msg = LaserScan(angle_increment=0.01, range_min=.2, range_max=20., ranges=[2.] * 629)
+        msg.header.stamp = node.get_clock().now().to_msg()
+        msg.header.frame_id = "base_footprint"
+        node._on_scan(msg)
+
+    def health(state):
+        node._on_health(String(data=json.dumps(dict(
+            stamp_ns=node.get_clock().now().nanoseconds, state=state,
+            localized=state != "LOST", tf_valid=True,
+        ))))
+
+    def tick():
+        node._last_tick_time = node._now_seconds() - .1
+        node._on_control_tick()
+
+    try:
+        node._on_cmd_vel(cmd)
+        tick()
+        assert not sink.applied
+        health("TRACKING")
+        assert not node._check_localization()
+        scan()
+        health("TRACKING")
+        node._on_cmd_vel(cmd)
+        tick()
+        assert len(sink.applied) == 1
+        health("LOST")
+        assert sink.stops == 1
+        health("TRACKING")
+        tick()
+        assert len(sink.applied) == 1
+        node._on_cmd_vel(cmd)
+        tick()
+        node._health_received -= 400_000_000
+        tick()
+        assert sink.stops == 2
+        health("TRACKING")
+        node._on_cmd_vel(cmd)
+        tick()
+        node._on_cmd_vel(Twist())
+        assert sink.stops == 3
+        node._on_cmd_vel(cmd)
+        tick()
+        node._scan_stamp -= 400_000_000
+        tick()
+        assert sink.stops == 4
+        assert node._watchdog.desired.is_zero
+        scan()
+        health("TRACKING")
+        tick()
+        assert len(sink.applied) == 4
+        node._on_health(String(data="{"))
+        assert not node._check_localization()
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()

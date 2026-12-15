@@ -345,22 +345,22 @@ collision_monitor:
     cmd_vel_in_topic: /cmd_vel_smoothed
     cmd_vel_out_topic: /cmd_vel
     transform_tolerance: 0.3
-    source_timeout: 1.0
+    source_timeout: 0.35
     base_shift_correction: true
     stop_pub_timeout: 1.0
     polygons: ["PolygonStop", "PolygonSlow"]
     PolygonStop:
       type: polygon
-      points: [0.45, 0.26, 0.45, -0.26, 0.15, -0.26, 0.15, 0.26]
+      points: [0.50, 0.46, 0.50, -0.46, -0.50, -0.46, -0.50, 0.46]
       action_type: stop
-      max_points: 4
+      max_points: 1
       visualize: true
       polygon_pub_topic: /g1/collision_stop_polygon
     PolygonSlow:
       type: polygon
-      points: [0.85, 0.38, 0.85, -0.38, 0.15, -0.38, 0.15, 0.38]
+      points: [0.85, 0.65, 0.85, -0.65, -0.85, -0.65, -0.85, 0.65]
       action_type: slowdown
-      max_points: 4
+      max_points: 1
       slowdown_ratio: 0.45
       visualize: true
       polygon_pub_topic: /g1/collision_slow_polygon

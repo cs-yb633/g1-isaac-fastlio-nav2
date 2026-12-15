@@ -230,14 +230,70 @@ def test_localizer_node_rejects_update_when_odom_tf_missing(tmp_path):
     loc._publish_status = lambda payload: statuses.append(payload)
     try:
         loc._latest_scan_pts = pts.astype(np.float64)
+        loc._scan_stamp = loc.get_clock().now()
+        loc._health.scan = loc._scan_stamp.nanoseconds
+        from unittest.mock import Mock
+        loc._tf_broadcaster = Mock()
         before_T = loc._T_map_odom.copy()
         # No TF broadcaster is running -> _lookup_odom_to_base() MUST return None
-        assert loc._lookup_odom_to_base() is None
+        assert loc._lookup_odom_to_base(loc._scan_stamp) is None
         loc._run_icp_step()
         assert np.allclose(loc._T_map_odom, before_T)
+        loc._tf_broadcaster.sendTransform.assert_not_called()
+        assert statuses[0]["state"] == "LOST"
         assert len(statuses) == 1
         assert statuses[0]["tf_valid"] is False
         assert statuses[0]["reject_reason"] == "missing_odom_base_tf"
+    finally:
+        loc.destroy_node()
+        rclpy.shutdown()
+
+
+def test_live_alignment_loss_and_reacquisition(tmp_path):
+    from unittest.mock import Mock
+    import rclpy
+    from geometry_msgs.msg import TransformStamped
+    from g1_nav_localization.g1_3d_localizer import G13DLocalizerNode
+
+    pcd = tmp_path / "cloud.pcd"
+    pts = np.random.default_rng(42).uniform(-3, 3, size=(1200, 3)).astype(np.float32)
+    save_pcd_xyz(pcd, pts)
+    rclpy.init(args=["--ros-args", "-p", f"pcd_path:={pcd}"])
+    loc = G13DLocalizerNode()
+    loc._tf_broadcaster = Mock()
+    statuses = []
+    loc._publish_status = statuses.append
+
+    def feed(x):
+        tf = TransformStamped()
+        tf.header.frame_id = "odom"
+        tf.child_frame_id = "base_footprint"
+        tf.transform.rotation.w = 1.
+        tf.transform.translation.x = x
+        stamp = loc.get_clock().now()
+        tf.header.stamp = stamp.to_msg()
+        loc._tf_buffer.set_transform(tf, "test")
+        loc._scan_stamp = stamp
+        loc._health.scan = stamp.nanoseconds
+        loc._latest_scan_pts = loc._map_pts.copy()
+
+    try:
+        feed(0.)
+        loc._run_icp_step()
+        assert statuses[-1]["state"] == "TRACKING"
+        loc._tf_broadcaster.sendTransform.assert_called_once()
+        loc._run_icp_step()
+        assert len(statuses) == 1
+        feed(2.)
+        loc._publish_tf()
+        assert statuses[-1]["state"] == "LOST"
+        assert statuses[-1]["reject_reason"] == "odom_jump"
+        loc._tf_broadcaster.sendTransform.assert_called_once()
+        feed(0.)
+        loc._publish_tf()
+        feed(0.)
+        loc._run_icp_step()
+        assert statuses[-1]["state"] == "TRACKING"
     finally:
         loc.destroy_node()
         rclpy.shutdown()
