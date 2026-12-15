@@ -3,7 +3,7 @@
 [![ROS 2 Humble](https://img.shields.io/badge/ROS%202-Humble-22314E?logo=ros)](https://docs.ros.org/en/humble/)
 [![Platform](https://img.shields.io/badge/Robot-Unitree%20G1%2029DoF-00A8E8)](https://www.unitree.com/g1)
 [![LiDAR](https://img.shields.io/badge/LiDAR-Livox%20Mid--360-orange)](https://www.livoxtech.com/mid-360)
-[![Tests](https://img.shields.io/badge/colcon%20test-52%20passed-brightgreen)](#验证与测试)
+[![Tests](https://img.shields.io/badge/colcon%20test-58%20passed-brightgreen)](#验证与测试)
 
 面向真实 **Unitree G1（29DoF Rev 1.0 + Livox Mid-360）** 的生产级 ROS 2 Humble 自主建图、3D 重定位与 Nav2 全向定点导航工程。
 

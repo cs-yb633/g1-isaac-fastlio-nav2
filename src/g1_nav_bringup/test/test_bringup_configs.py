@@ -58,6 +58,11 @@ def test_frame_and_topic_alignment_across_v1_and_v2():
     lc = v2["local_costmap"]["local_costmap"]["ros__parameters"]
     assert lc["stvl_layer"]["plugin"] == "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
     assert lc["stvl_layer"]["mid360_3d_obstacles"]["topic"] == "/g1/obstacle_cloud"
+    assert v2["controller_server"]["ros__parameters"]["FollowPath"]["CostCritic"]["consider_footprint"] is True
+    assert v2["planner_server"]["ros__parameters"]["GridBased"]["allow_unknown"] is False
+    assert "footprint" in lc and "robot_radius" not in lc
+    gc = v2["global_costmap"]["global_costmap"]["ros__parameters"]
+    assert "footprint" in gc and "robot_radius" not in gc
 
 
 def test_launch_files_are_valid_python_and_define_generate_launch_description():

@@ -23,6 +23,7 @@ setup(
             "g1_fsm_tool = g1_nav_control.g1_fsm_tool:main",
             "g1_cmd_vel_executor = g1_nav_control.g1_cmd_vel_executor:main",
             "g1_waypoint_nav = g1_nav_control.g1_waypoint_nav:main",
+            "g1_vel_calibrator = g1_nav_control.g1_vel_calibrator:main",
         ],
     },
 )

@@ -1,8 +1,8 @@
-"""Fast Point-to-Plane / SVD 3D ICP scan-to-map registration for G1 map->odom localization."""
+"""Point-to-Plane 3D ICP with Zhang-Singh degeneracy detection, strict RMSE, and 360 deg relocalization."""
 
 from dataclasses import dataclass
 import math
-from typing import Optional, Tuple
+from typing import Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -14,6 +14,10 @@ class IcpResult:
     rmse_m: float
     iterations: int
     converged: bool
+    degenerate: bool = False
+    condition_number: float = 1.0
+    min_eigenvalue: float = 0.0
+    reject_reason: str = ""
 
 
 def se2_to_matrix(x: float, y: float, yaw: float, z: float = 0.0) -> np.ndarray:
@@ -55,7 +59,6 @@ class MapCloudIndex:
         if self._kdtree is not None:
             _, idxs = self._kdtree.query(self.points, k=k)
         else:
-            # Chunked fallback for environments without scipy
             idxs = np.empty((n, k), dtype=np.int64)
             chunk = 256
             for start in range(0, n, chunk):
@@ -64,17 +67,14 @@ class MapCloudIndex:
                 d2 = np.sum(diff * diff, axis=2)
                 idxs[start:end] = np.argpartition(d2, k - 1, axis=1)[:, :k]
 
-        nbrs = self.points[idxs][:, :, :2]  # (n, k, 2)
+        nbrs = self.points[idxs][:, :, :2]
         centered = nbrs - np.mean(nbrs, axis=1, keepdims=True)
-        # 2x2 covariance matrices vectorized
         cxx = np.sum(centered[:, :, 0] ** 2, axis=1)
         cxy = np.sum(centered[:, :, 0] * centered[:, :, 1], axis=1)
         cyy = np.sum(centered[:, :, 1] ** 2, axis=1)
-        # Eigenvector of smallest eigenvalue of symmetric 2x2 [[cxx, cxy], [cxy, cyy]]
         trace = cxx + cyy
         det_term = np.sqrt(np.maximum(0.0, (cxx - cyy) ** 2 + 4.0 * cxy * cxy))
         lam_min = 0.5 * (trace - det_term)
-        # Normal direction from (cxx - lam_min, cxy) rotated 90 deg or (cxy, lam_min - cxx)
         vx = cxy
         vy = lam_min - cxx
         alt = (np.abs(vx) + np.abs(vy)) < 1e-12
@@ -107,6 +107,21 @@ class MapCloudIndex:
         return dists, idxs
 
 
+def _analyze_translation_degeneracy(
+    H_trans: np.ndarray,
+    *,
+    min_eigenvalue_thresh: float,
+    max_condition_number: float,
+) -> Tuple[bool, float, float, np.ndarray]:
+    """Return (is_degenerate, min_eig, condition_number, principal_eigenvector_2d)."""
+    eigvals, eigvecs = np.linalg.eigh(H_trans)
+    eig_min = float(max(0.0, eigvals[0]))
+    eig_max = float(max(0.0, eigvals[1]))
+    cond = eig_max / max(eig_min, 1e-9) if eig_max > 0.0 else float("inf")
+    is_deg = (eig_min < min_eigenvalue_thresh) or (cond > max_condition_number)
+    return is_deg, eig_min, cond, eigvecs[:, 1]
+
+
 def icp_register_3d(
     source_pts: np.ndarray,
     map_index: MapCloudIndex,
@@ -117,21 +132,35 @@ def icp_register_3d(
     tolerance: float = 1e-5,
     planar_only: bool = True,
     min_inlier_ratio: float = 0.35,
+    max_rmse_m: float = 0.15,
+    min_eigenvalue: float = 5.0,
+    max_condition_number: float = 35.0,
+    project_degenerate_updates: bool = True,
 ) -> IcpResult:
     """Register a 3D scan against a prior 3D map using Point-to-Plane Gauss-Newton SE(2) ICP.
 
-    Point-to-Plane slides freely along corridor walls without tangent locking, achieving
-    sub-centimeter accuracy in real indoor environments.
+    Includes:
+      - Strict RMSE ceiling (``max_rmse_m``) and inlier-ratio gate.
+      - Translational Hessian eigenvalue degeneracy detection (e.g. featureless corridors).
+      - Zhang & Singh solution remapping: in degenerate corridors, updates are projected
+        onto the well-constrained perpendicular wall normal so longitudinal pose does not drift.
     """
     src = np.asarray(source_pts, dtype=np.float64).reshape(-1, 3)
-    T = np.eye(4, dtype=np.float64) if init_transform is None else np.array(init_transform, dtype=np.float64, copy=True)
+    T = (
+        np.eye(4, dtype=np.float64)
+        if init_transform is None
+        else np.array(init_transform, dtype=np.float64, copy=True)
+    )
     if len(src) < 10 or len(map_index.points) < 10:
-        return IcpResult(T, 0.0, float("inf"), 0, False)
+        return IcpResult(T, 0.0, float("inf"), 0, False, True, float("inf"), 0.0, "insufficient_points")
 
     prev_rmse = float("inf")
     inlier_ratio = 0.0
     rmse = float("inf")
     iters = 0
+    is_degenerate = False
+    last_cond = 1.0
+    last_min_eig = 0.0
 
     for it in range(1, max_iterations + 1):
         iters = it
@@ -142,7 +171,7 @@ def icp_register_3d(
         n_inliers = int(np.sum(mask))
         inlier_ratio = n_inliers / float(len(src))
         if n_inliers < 8:
-            return IcpResult(T, inlier_ratio, float("inf"), iters, False)
+            return IcpResult(T, inlier_ratio, float("inf"), iters, False, True, float("inf"), 0.0, "too_few_inliers")
 
         p = transformed[mask]
         q = map_index.points[idxs[mask]]
@@ -155,32 +184,38 @@ def icp_register_3d(
                 pn = p[n_ok, :2]
                 qn = q[n_ok, :2]
                 nn = n2[n_ok]
-                # Residual: r_i = n_i . (p_i - q_i); Jacobian wrt [dx, dy, dtheta]:
-                # d(p_i)/d(dtheta) = [-p_y, p_x] -> n_i . [-p_y, p_x] = -nx*py + ny*px
                 r = np.sum(nn * (pn - qn), axis=1)
                 J = np.column_stack([
                     nn[:, 0],
                     nn[:, 1],
                     -nn[:, 0] * pn[:, 1] + nn[:, 1] * pn[:, 0],
                 ])
-                # Huber-like robust weighting to suppress corner outliers
                 huber = 0.15
                 abs_r = np.abs(r)
                 w = np.where(abs_r <= huber, 1.0, huber / np.maximum(abs_r, 1e-9))
-                H = (J.T * w) @ J + np.diag([1e-3, 1e-3, 1e-3])
+                H_raw = (J.T * w) @ J
+                is_degenerate, last_min_eig, last_cond, v_constrained = _analyze_translation_degeneracy(
+                    H_raw[:2, :2],
+                    min_eigenvalue_thresh=min_eigenvalue,
+                    max_condition_number=max_condition_number,
+                )
+                H = H_raw + np.diag([1e-3, 1e-3, 1e-3])
                 g = (J.T * w) @ r
                 step = -np.linalg.solve(H, g)
                 dx, dy, dth = float(step[0]), float(step[1]), float(step[2])
-                # Clamp per-iteration step for stability
+                if is_degenerate and project_degenerate_updates:
+                    # Remap translation strictly onto well-constrained normal direction (Zhang & Singh)
+                    proj = dx * float(v_constrained[0]) + dy * float(v_constrained[1])
+                    dx = proj * float(v_constrained[0])
+                    dy = proj * float(v_constrained[1])
                 dth = max(-0.25, min(0.25, dth))
-                dT = se2_to_matrix(dx, dy, dth)
-                T = dT @ T
+                T = se2_to_matrix(dx, dy, dth) @ T
                 if math.hypot(dx, dy) < tolerance and abs(dth) < tolerance:
                     break
                 prev_rmse = rmse
                 continue
 
-        # Fallback SVD step (for 3D full SE(3) or degenerate point clouds)
+        # Fallback SVD step (for full 3D or clouds without planar normals)
         pm = np.mean(p, axis=0)
         qm = np.mean(q, axis=0)
         H3 = (p - pm).T @ (q - qm)
@@ -198,8 +233,32 @@ def icp_register_3d(
             break
         prev_rmse = rmse
 
-    converged = (inlier_ratio >= min_inlier_ratio) and math.isfinite(rmse)
-    return IcpResult(T, inlier_ratio, rmse, iters, converged)
+    # Recompute final correspondence quality after the final update
+    final_pts = (src @ T[:3, :3].T) + T[:3, 3]
+    final_dists, _ = map_index.query(final_pts)
+    final_mask = final_dists <= max_correspondence_dist
+    n_final = int(np.sum(final_mask))
+    inlier_ratio = n_final / float(len(src))
+    rmse = float(np.sqrt(np.mean(final_dists[final_mask] ** 2))) if n_final > 0 else float("inf")
+
+    reject_reason = ""
+    if inlier_ratio < min_inlier_ratio:
+        reject_reason = "low_inlier_ratio"
+    elif not math.isfinite(rmse) or rmse > max_rmse_m:
+        reject_reason = "rmse_exceeds_limit"
+
+    converged = reject_reason == ""
+    return IcpResult(
+        transform_4x4=T,
+        inlier_ratio=inlier_ratio,
+        rmse_m=rmse,
+        iterations=iters,
+        converged=converged,
+        degenerate=is_degenerate,
+        condition_number=last_cond,
+        min_eigenvalue=last_min_eig,
+        reject_reason=reject_reason,
+    )
 
 
 def global_yaw_relocalize(
@@ -207,24 +266,61 @@ def global_yaw_relocalize(
     map_index: MapCloudIndex,
     approx_x: float,
     approx_y: float,
-    approx_yaw: float,
+    approx_yaw: float = 0.0,
     *,
-    yaw_search_offsets_deg=(-45.0, -22.5, 0.0, 22.5, 45.0),
+    yaw_search_offsets_deg: Sequence[float] = (
+        -180.0, -150.0, -120.0, -90.0, -60.0, -30.0,
+        0.0, 30.0, 60.0, 90.0, 120.0, 150.0,
+    ),
     max_correspondence_dist: float = 1.2,
+    max_rmse_m: float = 0.18,
+    min_inlier_ratio: float = 0.35,
+    top_k_refine: int = 3,
 ) -> IcpResult:
-    """Try multiple yaw hypotheses around an initial pose and return the best ICP fit."""
-    best: Optional[IcpResult] = None
+    """Two-stage 360-degree coarse-to-fine relocalization around an approximate (x, y).
+
+    Stage 1: Fast coarse score over all 12 yaw hypotheses (30 deg spacing across full 360 deg).
+    Stage 2: Full Point-to-Plane Gauss-Newton ICP refinement on the top-K candidates.
+    """
+    src = np.asarray(source_pts, dtype=np.float64).reshape(-1, 3)
+    if len(src) < 10 or len(map_index.points) < 10:
+        return IcpResult(se2_to_matrix(approx_x, approx_y, approx_yaw), 0.0, float("inf"), 0, False, True, float("inf"), 0.0, "insufficient_points")
+
+    # Stage 1: Fast coarse scoring using downsampled subset
+    coarse_src = src[:: max(1, len(src) // 180)]
+    scored = []
     for deg in yaw_search_offsets_deg:
         init_T = se2_to_matrix(approx_x, approx_y, approx_yaw + math.radians(deg))
+        tpts = (coarse_src @ init_T[:3, :3].T) + init_T[:3, 3]
+        dists, _ = map_index.query(tpts)
+        mask = dists <= max_correspondence_dist
+        inliers = float(np.mean(mask))
+        rmse = float(np.sqrt(np.mean(dists[mask] ** 2))) if np.any(mask) else 10.0
+        score = inliers - 0.6 * rmse
+        scored.append((score, init_T))
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+
+    # Stage 2: Full Point-to-Plane refinement on top-K hypotheses
+    best: Optional[IcpResult] = None
+    for _, init_T in scored[: max(1, top_k_refine)]:
         res = icp_register_3d(
-            source_pts,
+            src,
             map_index,
             init_T,
             max_correspondence_dist=max_correspondence_dist,
-            max_iterations=35,
+            max_iterations=40,
             planar_only=True,
+            min_inlier_ratio=min_inlier_ratio,
+            max_rmse_m=max_rmse_m,
         )
-        if best is None or (res.inlier_ratio - 0.5 * res.rmse_m) > (best.inlier_ratio - 0.5 * best.rmse_m):
+        if best is None:
             best = res
+        else:
+            # Prefer converged results, then higher (inlier_ratio - 2 * rmse)
+            best_key = (1 if best.converged else 0, best.inlier_ratio - 2.0 * min(best.rmse_m, 10.0))
+            res_key = (1 if res.converged else 0, res.inlier_ratio - 2.0 * min(res.rmse_m, 10.0))
+            if res_key > best_key:
+                best = res
     assert best is not None
     return best

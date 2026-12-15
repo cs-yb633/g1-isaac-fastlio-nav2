@@ -122,3 +122,122 @@ def test_pcd_to_nav2_map_cli_generates_valid_yaml_and_pgm(tmp_path, capsys):
     meta = yaml.safe_load((out_dir / "map.yaml").read_text())
     assert meta["image"] == "map.pgm"
     assert meta["resolution"] == 0.05
+
+
+def test_icp_rejects_poor_rmse_above_ceiling():
+    xs = np.linspace(0.0, 5.0, 60)
+    map_pts = np.vstack([
+        np.array([(x, 0.0, 0.8) for x in xs]),
+        np.array([(0.0, y, 0.8) for y in xs]),
+    ])
+    idx = MapCloudIndex(map_pts)
+    # Heavily noisy scan (0.35m jitter) should fail strict max_rmse_m=0.10
+    rng = np.random.default_rng(42)
+    noisy_scan = map_pts + rng.uniform(-0.35, 0.35, size=map_pts.shape)
+    res = icp_register_3d(noisy_scan, idx, se2_to_matrix(0.0, 0.0, 0.0), max_rmse_m=0.10)
+    assert not res.converged
+    assert res.reject_reason == "rmse_exceeds_limit"
+
+
+def test_icp_detects_corridor_degeneracy_and_locks_longitudinal_drift():
+    # Featureless long straight corridor: two parallel walls at y=0 and y=3 (no end walls!)
+    xs = np.linspace(0.0, 12.0, 140)
+    zs = np.array([0.5, 1.0])
+    map_pts = np.vstack([
+        np.array([(x, 0.0, z) for x in xs for z in zs]),
+        np.array([(x, 3.0, z) for x in xs for z in zs]),
+    ])
+    idx = MapCloudIndex(map_pts)
+
+    # Robot truly at (x=5.0, y=1.5, yaw=0.0) sees walls between x in [2, 8]
+    sub = map_pts[(map_pts[:, 0] >= 2.0) & (map_pts[:, 0] <= 8.0)]
+    scan_base = sub - np.array([5.0, 1.5, 0.0])
+
+    # Initial guess has lateral y error (+0.20m) AND longitudinal x offset (5.30m)
+    res = icp_register_3d(
+        scan_base, idx, se2_to_matrix(5.30, 1.70, 0.0),
+        max_correspondence_dist=0.8,
+        project_degenerate_updates=True,
+    )
+    assert res.degenerate is True
+    assert res.condition_number > 35.0
+    ex, ey, _ = matrix_to_se2(res.transform_4x4)
+    # Lateral y error MUST be corrected accurately to ~1.50m
+    assert ey == pytest.approx(1.50, abs=0.03)
+    # Longitudinal x MUST stay locked near initial 5.30m (no unconstrained corridor sliding!)
+    assert ex == pytest.approx(5.30, abs=0.03)
+
+
+def test_360_relocalization_recovers_from_150_deg_yaw_error():
+    xs = np.linspace(0.0, 6.0, 100)
+    ys = np.linspace(0.0, 5.0, 85)
+    zs = np.array([0.5, 1.0])
+    map_pts = np.vstack([
+        np.array([(x, 0.0, z) for x in xs for z in zs]),
+        np.array([(0.0, y, z) for y in ys for z in zs]),
+        np.array([(6.0, y, z) for y in ys for z in zs]),
+        np.array([(x, 5.0, z) for x in xs[:50] for z in zs]),
+    ])
+    idx = MapCloudIndex(map_pts)
+    T_true = se2_to_matrix(2.0, 2.0, 0.30)
+    T_inv = np.linalg.inv(T_true)
+    scan_base = (map_pts[::3] @ T_inv[:3, :3].T) + T_inv[:3, 3]
+
+    # Start 150 degrees off in yaw (nearly backwards!)
+    reloc = global_yaw_relocalize(scan_base, idx, 2.1, 1.9, 0.30 + math.radians(150.0))
+    assert reloc.converged
+    rx, ry, ryaw = matrix_to_se2(reloc.transform_4x4)
+    assert rx == pytest.approx(2.0, abs=0.05)
+    assert ry == pytest.approx(2.0, abs=0.05)
+    dyaw = abs(math.atan2(math.sin(ryaw - 0.30), math.cos(ryaw - 0.30)))
+    assert dyaw < 0.05
+
+
+def test_pcd_raycasting_clears_interior_room_and_preserves_unknown_behind_walls():
+    # Closed 4m x 4m room with sparse floor ring + a separate unvisited exterior point at x=6.0
+    walls = []
+    for t in np.linspace(0.0, 4.0, 80):
+        for z in (0.4, 0.9):
+            walls.extend([(t, 0.0, z), (t, 4.0, z), (0.0, t, z), (4.0, t, z)])
+    # Only a few floor points at center so raycasting must do the clearing!
+    floor = [(2.0, 2.0, 0.0), (2.2, 2.0, 0.0), (1.8, 2.0, 0.0), (2.0, 2.2, 0.0)]
+    far_point = [(6.5, 2.0, 0.5)]  # expands bounding box past x=4.0 wall
+    pts = np.array(walls + floor + far_point, dtype=np.float32)
+
+    pgm, meta = project_pcd_to_occupancy(pts, PcdToMapConfig(enable_free_space_raycasting=True), viewpoints_xy=[(2.0, 2.0)])
+    # Map grid (unflipped): check interior (x=1.0, y=1.0) is FREE (254) and behind-wall (x=5.2, y=2.0) is UNKNOWN (205)!
+    grid = np.flipud(pgm)
+    ox, oy, _ = meta["origin"]
+    res = meta["resolution"]
+    ix_in, iy_in = int((1.0 - ox) / res), int((1.0 - oy) / res)
+    ix_out, iy_out = int((5.2 - ox) / res), int((2.0 - oy) / res)
+    assert grid[iy_in, ix_in] == 254, "Interior room cell should be raycast-cleared to FREE (254)"
+    assert grid[iy_out, ix_out] == 205, "Cell behind wall must remain UNKNOWN (205)"
+
+
+def test_localizer_node_rejects_update_when_odom_tf_missing(tmp_path):
+    import rclpy
+    from g1_nav_localization.g1_3d_localizer import G13DLocalizerNode
+
+    pcd = tmp_path / "m.pcd"
+    xs = np.linspace(0.0, 4.0, 40)
+    pts = np.vstack([[(x, 0.0, 0.8) for x in xs], [(0.0, x, 0.8) for x in xs]]).astype(np.float32)
+    save_pcd_xyz(pcd, pts)
+
+    rclpy.init(args=["--ros-args", "-p", f"pcd_path:={pcd}"])
+    loc = G13DLocalizerNode()
+    statuses = []
+    loc._publish_status = lambda payload: statuses.append(payload)
+    try:
+        loc._latest_scan_pts = pts.astype(np.float64)
+        before_T = loc._T_map_odom.copy()
+        # No TF broadcaster is running -> _lookup_odom_to_base() MUST return None
+        assert loc._lookup_odom_to_base() is None
+        loc._run_icp_step()
+        assert np.allclose(loc._T_map_odom, before_T)
+        assert len(statuses) == 1
+        assert statuses[0]["tf_valid"] is False
+        assert statuses[0]["reject_reason"] == "missing_odom_base_tf"
+    finally:
+        loc.destroy_node()
+        rclpy.shutdown()

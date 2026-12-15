@@ -115,3 +115,17 @@ ros2 run g1_nav_control g1_waypoint_nav patrol desk_a lab_bench dock --wait-sec 
 ./scripts/e_stop.sh clear  # 现场确认安全后解除
 ros2 topic echo /g1/motion_status
 ```
+
+---
+
+## 6. 实机速度跟踪与刹停距离标定（校准 MPPI 与停障区）
+
+首次上真机后，建议在空旷场地被动记录一段 20–30 秒低速起停与侧移数据，用 `g1_vel_calibrator` 校准 `nav2_mppi_stvl_params.yaml`：
+
+```bash
+# 终端 1（完全只读，不发任何运动指令）：记录 /cmd_vel 与 /odom
+ros2 run g1_nav_control g1_vel_calibrator record --output runtime/vel_calib.csv --duration 30
+
+# 完成后离线分析，直接输出跟踪增益、步态滞后 tau、实测刹停距离与建议 MPPI/PolygonStop 参数
+ros2 run g1_nav_control g1_vel_calibrator analyze --input runtime/vel_calib.csv
+```

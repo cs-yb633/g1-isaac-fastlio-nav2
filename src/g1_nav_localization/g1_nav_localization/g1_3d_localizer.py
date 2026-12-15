@@ -1,8 +1,9 @@
-"""3D ICP scan-to-PCD localization node publishing map->odom TF for Unitree G1."""
+"""Hardened 3D ICP scan-to-PCD localization node publishing map->odom TF for Unitree G1."""
 
 import json
 import math
 from pathlib import Path
+from typing import Optional
 
 from geometry_msgs.msg import PoseWithCovarianceStamped, TransformStamped
 import numpy as np
@@ -27,7 +28,14 @@ from .pcd_io import load_pcd_xyz, pack_xyz_pointcloud2, unpack_xyz_pointcloud2, 
 
 
 class G13DLocalizerNode(Node):
-    """Align live 3D obstacle scans against a saved 3D PCD map and publish map->odom TF."""
+    """Align live 3D obstacle scans against a saved 3D PCD map and publish map->odom TF.
+
+    Safety & robustness guarantees:
+      - Refuses localization updates when odom->base_footprint TF is unavailable (never assumes identity).
+      - Enforces strict RMSE ceiling, inlier ratio, and continuous-tracking jump limits.
+      - Uses Zhang-Singh Hessian degeneracy remapping in long corridors so longitudinal pose never drifts.
+      - Performs 360-degree coarse-to-fine relocalization on /initialpose.
+    """
 
     def __init__(self) -> None:
         super().__init__("g1_3d_localizer")
@@ -40,6 +48,11 @@ class G13DLocalizerNode(Node):
         self.declare_parameter("scan_voxel_size", 0.15)
         self.declare_parameter("max_correspondence_dist", 0.80)
         self.declare_parameter("min_inlier_ratio", 0.35)
+        self.declare_parameter("max_rmse_m", 0.15)
+        self.declare_parameter("min_eigenvalue", 5.0)
+        self.declare_parameter("max_condition_number", 35.0)
+        self.declare_parameter("max_correction_trans_m", 0.50)
+        self.declare_parameter("max_correction_yaw_rad", 0.45)
         self.declare_parameter("update_rate_hz", 2.0)
         self.declare_parameter("tf_publish_rate_hz", 20.0)
         self.declare_parameter("tf_smoothing_alpha", 0.35)
@@ -53,6 +66,11 @@ class G13DLocalizerNode(Node):
         self._scan_voxel = float(self.get_parameter("scan_voxel_size").value)
         self._max_corr = float(self.get_parameter("max_correspondence_dist").value)
         self._min_inlier = float(self.get_parameter("min_inlier_ratio").value)
+        self._max_rmse = float(self.get_parameter("max_rmse_m").value)
+        self._min_eig = float(self.get_parameter("min_eigenvalue").value)
+        self._max_cond = float(self.get_parameter("max_condition_number").value)
+        self._max_jump_trans = float(self.get_parameter("max_correction_trans_m").value)
+        self._max_jump_yaw = float(self.get_parameter("max_correction_yaw_rad").value)
         self._alpha = float(self.get_parameter("tf_smoothing_alpha").value)
 
         pcd_path = Path(str(self.get_parameter("pcd_path").value))
@@ -66,7 +84,6 @@ class G13DLocalizerNode(Node):
             f"Loaded 3D PCD map {pcd_path}: raw={len(raw_map)} pts, downsampled={len(self._map_pts)} pts"
         )
 
-        # Current map->odom SE(2) transform state
         self._T_map_odom = se2_to_matrix(
             float(self.get_parameter("initial_x").value),
             float(self.get_parameter("initial_y").value),
@@ -74,15 +91,12 @@ class G13DLocalizerNode(Node):
         )
         self._pending_relocalize = None
         self._latest_scan_pts = None
-        self._last_inlier_ratio = 0.0
-        self._last_rmse = float("inf")
         self._localized = False
 
         self._tf_buffer = tf2_ros.Buffer()
         self._tf_listener = tf2_ros.TransformListener(self._tf_buffer, self)
         self._tf_broadcaster = tf2_ros.TransformBroadcaster(self)
 
-        # Publish downsampled 3D map once (Transient Local) for RViz2 visualization
         map_qos = QoSProfile(
             depth=1,
             reliability=ReliabilityPolicy.RELIABLE,
@@ -139,36 +153,68 @@ class G13DLocalizerNode(Node):
         yaw = quat_to_yaw((q.x, q.y, q.z, q.w))
         self._pending_relocalize = (float(p.x), float(p.y), float(yaw))
         self.get_logger().info(
-            f"Received /initialpose: x={p.x:.3f}, y={p.y:.3f}, yaw={yaw:.3f} rad — triggering 3D relocalization"
+            f"Received /initialpose: x={p.x:.3f}, y={p.y:.3f}, yaw={yaw:.3f} rad — triggering 360 deg 3D relocalization"
         )
 
-    def _lookup_odom_to_base(self):
+    def _lookup_odom_to_base(self) -> Optional[np.ndarray]:
+        """Look up live odom->base_footprint TF; return None when unavailable."""
         if not self._tf_buffer.can_transform(
             self._odom_frame, self._base_frame, Time(), Duration(seconds=0.05)
         ):
-            return se2_to_matrix(0.0, 0.0, 0.0)
+            return None
         tf_msg = self._tf_buffer.lookup_transform(self._odom_frame, self._base_frame, Time())
         t = tf_msg.transform.translation
         q = tf_msg.transform.rotation
         return se2_to_matrix(t.x, t.y, quat_to_yaw((q.x, q.y, q.z, q.w)))
 
+    def _publish_status(self, payload: dict) -> None:
+        msg = String()
+        msg.data = json.dumps(payload, sort_keys=True)
+        self._status_pub.publish(msg)
+
     def _run_icp_step(self) -> None:
         if self._latest_scan_pts is None or len(self._latest_scan_pts) < 15:
             return
-        T_odom_base = self._lookup_odom_to_base()
 
+        T_odom_base = self._lookup_odom_to_base()
+        if T_odom_base is None:
+            self.get_logger().warning(
+                f"TF {self._odom_frame} -> {self._base_frame} unavailable; rejecting localization update",
+                throttle_duration_sec=3.0,
+            )
+            self._publish_status({
+                "localized": self._localized,
+                "tf_valid": False,
+                "reject_reason": "missing_odom_base_tf",
+            })
+            return
+
+        reject_reason = ""
         if self._pending_relocalize is not None:
             ix, iy, iyaw = self._pending_relocalize
             self._pending_relocalize = None
             res = global_yaw_relocalize(
-                self._latest_scan_pts, self._map_index, ix, iy, iyaw,
-                max_correspondence_dist=max(1.0, self._max_corr),
+                self._latest_scan_pts,
+                self._map_index,
+                ix,
+                iy,
+                iyaw,
+                max_correspondence_dist=max(1.2, self._max_corr),
+                max_rmse_m=max(0.18, self._max_rmse),
+                min_inlier_ratio=self._min_inlier,
             )
             if res.converged:
                 self._T_map_odom = res.transform_4x4 @ np.linalg.inv(T_odom_base)
                 self._localized = True
                 self.get_logger().info(
-                    f"3D Relocalization converged: inlier={res.inlier_ratio:.2f}, rmse={res.rmse_m:.3f}m"
+                    f"3D Relocalization converged: inlier={res.inlier_ratio:.2f}, "
+                    f"rmse={res.rmse_m:.3f}m, cond={res.condition_number:.1f}"
+                )
+            else:
+                reject_reason = res.reject_reason or "relocalization_failed"
+                self.get_logger().warning(
+                    f"3D Relocalization rejected ({reject_reason}): "
+                    f"inlier={res.inlier_ratio:.2f}, rmse={res.rmse_m:.3f}m"
                 )
         else:
             T_map_base_pred = self._T_map_odom @ T_odom_base
@@ -178,34 +224,51 @@ class G13DLocalizerNode(Node):
                 T_map_base_pred,
                 max_correspondence_dist=self._max_corr,
                 min_inlier_ratio=self._min_inlier,
+                max_rmse_m=self._max_rmse,
+                min_eigenvalue=self._min_eig,
+                max_condition_number=self._max_cond,
                 planar_only=True,
+                project_degenerate_updates=True,
             )
             if res.converged:
-                T_new_mo = res.transform_4x4 @ np.linalg.inv(T_odom_base)
-                ox, oy, oyaw = matrix_to_se2(self._T_map_odom)
-                nx, ny, nyaw = matrix_to_se2(T_new_mo)
-                dyaw = math.atan2(math.sin(nyaw - oyaw), math.cos(nyaw - oyaw))
-                a = self._alpha
-                self._T_map_odom = se2_to_matrix(
-                    ox + a * (nx - ox),
-                    oy + a * (ny - oy),
-                    oyaw + a * dyaw,
-                )
-                self._localized = True
+                px, py, pyaw = matrix_to_se2(T_map_base_pred)
+                rx, ry, ryaw = matrix_to_se2(res.transform_4x4)
+                d_trans = math.hypot(rx - px, ry - py)
+                d_yaw = abs(math.atan2(math.sin(ryaw - pyaw), math.cos(ryaw - pyaw)))
+                if self._localized and (d_trans > self._max_jump_trans or d_yaw > self._max_jump_yaw):
+                    reject_reason = "correction_jump_exceeded"
+                    self.get_logger().warning(
+                        f"Rejected ICP jump: d_trans={d_trans:.2f}m, d_yaw={d_yaw:.2f}rad",
+                        throttle_duration_sec=2.0,
+                    )
+                else:
+                    T_new_mo = res.transform_4x4 @ np.linalg.inv(T_odom_base)
+                    ox, oy, oyaw = matrix_to_se2(self._T_map_odom)
+                    nx, ny, nyaw = matrix_to_se2(T_new_mo)
+                    dyaw = math.atan2(math.sin(nyaw - oyaw), math.cos(nyaw - oyaw))
+                    a = self._alpha
+                    self._T_map_odom = se2_to_matrix(
+                        ox + a * (nx - ox),
+                        oy + a * (ny - oy),
+                        oyaw + a * dyaw,
+                    )
+                    self._localized = True
+            else:
+                reject_reason = res.reject_reason
 
-        self._last_inlier_ratio = float(res.inlier_ratio)
-        self._last_rmse = float(res.rmse_m) if math.isfinite(res.rmse_m) else -1.0
-        status = String()
         mx, my, myaw = matrix_to_se2(self._T_map_odom @ T_odom_base)
-        status.data = json.dumps({
+        self._publish_status({
             "localized": self._localized,
-            "inlier_ratio": round(self._last_inlier_ratio, 3),
-            "rmse_m": round(self._last_rmse, 4),
+            "tf_valid": True,
+            "degenerate": res.degenerate,
+            "condition_number": round(min(res.condition_number, 1e6), 2),
+            "inlier_ratio": round(float(res.inlier_ratio), 3),
+            "rmse_m": round(float(res.rmse_m), 4) if math.isfinite(res.rmse_m) else -1.0,
+            "reject_reason": reject_reason,
             "map_x": round(mx, 3),
             "map_y": round(my, 3),
             "map_yaw": round(myaw, 3),
         })
-        self._status_pub.publish(status)
 
     def _publish_tf(self) -> None:
         tx, ty, tyaw = matrix_to_se2(self._T_map_odom)

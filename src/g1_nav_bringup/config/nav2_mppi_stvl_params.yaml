@@ -133,7 +133,7 @@ controller_server:
         cost_power: 1
         cost_weight: 4.0
         critical_cost: 300.0
-        consider_footprint: false
+        consider_footprint: true
         collision_cost: 1000000.0
         near_goal_distance: 0.8
       PathAlignCritic:
@@ -174,7 +174,7 @@ planner_server:
       tolerance: 0.25
       downsample_costmap: false
       downsampling_factor: 1
-      allow_unknown: true
+      allow_unknown: false
       max_iterations: 1000000
       max_on_approach_iterations: 1000
       max_planning_time: 2.0
@@ -231,7 +231,7 @@ local_costmap:
       width: 6
       height: 6
       resolution: 0.05
-      robot_radius: 0.35
+      footprint: "[[0.24, 0.30], [0.24, -0.30], [-0.24, -0.30], [-0.24, 0.30]]"
       transform_tolerance: 0.25
       plugins: ["stvl_layer", "inflation_layer"]
       stvl_layer:
@@ -283,7 +283,7 @@ global_costmap:
       publish_frequency: 1.0
       global_frame: map
       robot_base_frame: base_footprint
-      robot_radius: 0.35
+      footprint: "[[0.24, 0.30], [0.24, -0.30], [-0.24, -0.30], [-0.24, 0.30]]"
       resolution: 0.05
       track_unknown_space: true
       transform_tolerance: 0.30
