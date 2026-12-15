@@ -129,3 +129,16 @@ ros2 run g1_nav_control g1_vel_calibrator record --output runtime/vel_calib.csv 
 # 完成后离线分析，直接输出跟踪增益、步态滞后 tau、实测刹停距离与建议 MPPI/PolygonStop 参数
 ros2 run g1_nav_control g1_vel_calibrator analyze --input runtime/vel_calib.csv
 ```
+
+
+## V2 定位和速度联锁
+
+建图与导航共用 `fast_lio_mid360.yaml` 的固定外参。锁定的 [FAST-LIO 源码](https://github.com/hku-mars/FAST_LIO/blob/cc3c9e8b1469b33b8072764d6db2348ed6dc597f/src/laserMapping.cpp) 中，`camera_init → body` 给出 IMU 位姿。桥接先算
+`T_world_center = T_world_imu · T_imu_lidar · inverse(T_center_lidar)`，再锚定原点、拆分平面位姿和残差。桥接拒绝在线估计模式。切换外参后，复核旧地图的定位偏差和当前安装方向。
+
+障碍点云以原始时间戳查询 `base_footprint ← livox_frame`，ICP 以同一时刻查询 `odom ← base_footprint`。所有节点需共用时钟。只读检查可用 `ros2 topic echo /g1/localization_status`，关注 state、reject_reason 和 stamp_ns。
+
+- UNINITIALIZED、LOCALIZING 和 LOST 都暂停发布 map → odom，V2 执行器拒绝速度。TRACKING 正常跟踪。一次 ICP 拒收可进入 DEGRADED，最长保留至上次成功帧后 1.5 s。
+- 点云超过 0.50 s、里程计超过 0.35 s、缺少对应 TF 或里程计跳变会禁止运动。恢复需新帧通过 ICP。持续失配时使用 /initialpose 重新指定位置并搜索航向。慢速全局搜索的过期解仅作下一帧初值。
+- 执行器独立检查定位心跳和 /scan，任一超过 0.35 s 即清空目标并请求停车。空扫描、无有效回波或覆盖不足也会禁止运动。恢复后需新的速度消息。此联锁由 navigation_3d.launch.py 开启，不会取消 Nav2 已接收的目标。
+- V2 停止区为前后各 0.50 m、左右各 0.46 m，减速区为前后各 0.85 m、左右各 0.65 m。共用的激光投影与滤波下限调至 0.20 m，V1 同样受此变更影响。自身过滤框仍屏蔽前后各 0.30 m、左右各 0.36 m 内的矩形区域。孤立点、遮挡和传感器盲区仍会漏检。上述阈值是初值，需在受控环境核验近距回波及各方向制动余量。

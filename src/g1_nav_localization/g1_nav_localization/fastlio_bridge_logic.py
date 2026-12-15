@@ -4,6 +4,9 @@ from dataclasses import dataclass
 import math
 from typing import Optional, Tuple
 
+import numpy as np
+from scipy.spatial.transform import Rotation
+
 
 @dataclass(frozen=True)
 class PlanarPose:
@@ -81,10 +84,10 @@ class FastLioOdomBridge:
     """Convert FAST-LIO2 6-DoF LiDAR/IMU odometry into G1 planar TF & body twist.
 
     Given:
-      - T_world_lidar from FAST-LIO2 (/Odometry)
+      - T_world_imu from FAST-LIO2 (/Odometry)
       - T_base_lidar (robot_center/base -> livox_frame extrinsic)
     Computes:
-      - T_world_base = T_world_lidar * inv(T_base_lidar)
+      - T_world_base = T_world_imu * T_imu_lidar * inv(T_base_lidar)
       - Anchors initial world origin to (0, 0, yaw=0) so odom starts cleanly at origin.
       - Decomposes into planar (odom -> base_footprint) and residual (base_footprint -> robot_center).
     """
@@ -94,6 +97,8 @@ class FastLioOdomBridge:
         *,
         base_to_lidar_xyz=(0.0, 0.0, 0.472434),
         base_to_lidar_rpy=(math.pi, 0.05112069379091391, 0.0),
+        imu_to_lidar_xyz=(0., 0., 0.),
+        imu_to_lidar_rotation=(1., 0., 0., 0., 1., 0., 0., 0., 1.),
         nominal_base_height_m: float = 0.726,
         anchor_origin: bool = True,
         max_abs_position_m: float = 1000.0,
@@ -101,6 +106,14 @@ class FastLioOdomBridge:
         self._t_bl = tuple(float(v) for v in base_to_lidar_xyz)
         self._q_bl = rpy_to_quat(*base_to_lidar_rpy)
         self._t_lb, self._q_lb = invert_transform(self._t_bl, self._q_bl)
+        R = np.asarray(imu_to_lidar_rotation, dtype=float).reshape(3, 3)
+        t = np.asarray(imu_to_lidar_xyz, dtype=float)
+        if (t.shape != (3,) or not np.isfinite(t).all() or not np.isfinite(R).all()
+                or not np.allclose(R.T @ R, np.eye(3), atol=1e-5) or np.linalg.det(R) <= 0):
+            raise ValueError("Invalid rigid transform T_imu_lidar")
+        self._t_ib, self._q_ib = compose_transform(
+            t, Rotation.from_matrix(R).as_quat(), self._t_lb, self._q_lb
+        )
         self._nominal_z = float(nominal_base_height_m)
         self._anchor_origin = bool(anchor_origin)
         self._max_abs_pos = float(max_abs_position_m)
@@ -109,19 +122,21 @@ class FastLioOdomBridge:
         self._prev_pose: Optional[Tuple[float, float, float, float]] = None  # (stamp, x, y, yaw)
         self._last_twist = PlanarTwist(0.0, 0.0, 0.0)
 
-    def update(self, stamp_sec: float, lidar_xyz, lidar_quat):
+    def update(self, stamp_sec: float, imu_xyz, imu_quat):
         """Return (odom_to_base_tf, base_to_center_tf, planar_twist) or None if invalid."""
         if not math.isfinite(stamp_sec) or stamp_sec <= 0.0:
             return None
-        if any(not math.isfinite(v) or abs(v) > self._max_abs_pos for v in lidar_xyz):
+        if any(not math.isfinite(v) or abs(v) > self._max_abs_pos for v in imu_xyz):
             return None
-        qnorm = math.sqrt(sum(c * c for c in lidar_quat))
+        qnorm = math.sqrt(sum(c * c for c in imu_quat))
         if not math.isfinite(qnorm) or qnorm < 1e-6 or abs(qnorm - 1.0) > 1e-2:
             return None
-        ql = tuple(c / qnorm for c in lidar_quat)
+        if self._prev_pose and stamp_sec <= self._prev_pose[0]:
+            return None
+        ql = tuple(c / qnorm for c in imu_quat)
 
-        # T_world_center = T_world_lidar * inv(T_center_lidar)
-        t_wc, q_wc = compose_transform(lidar_xyz, ql, self._t_lb, self._q_lb)
+        # T_world_center = T_world_imu * T_imu_lidar * inv(T_center_lidar)
+        t_wc, q_wc = compose_transform(imu_xyz, ql, self._t_ib, self._q_ib)
 
         if self._anchor_origin:
             if self._origin_inv is None:

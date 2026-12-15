@@ -31,7 +31,7 @@
       b_gyr_cov: 0.0001
       fov_degree: 360.0
       det_range: 60.0
-      extrinsic_est_en: true
+      extrinsic_est_en: false  # shared fixed T_imu_lidar with the odometry bridge
       # Official Livox Mid-360 internal LiDAR-to-IMU extrinsic (meters)
       extrinsic_T: [-0.011, -0.02329, 0.04412]
       extrinsic_R: [1.0, 0.0, 0.0,

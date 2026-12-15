@@ -8,7 +8,6 @@ from typing import Optional
 from geometry_msgs.msg import PoseWithCovarianceStamped, TransformStamped
 import numpy as np
 import rclpy
-from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
@@ -16,6 +15,7 @@ from sensor_msgs.msg import PointCloud2, PointField
 from std_msgs.msg import String
 import tf2_ros
 
+from .health import LocalizationHealth
 from .fastlio_bridge_logic import quat_to_yaw, rpy_to_quat
 from .icp_3d_logic import (
     MapCloudIndex,
@@ -33,7 +33,7 @@ class G13DLocalizerNode(Node):
     Safety & robustness guarantees:
       - Refuses localization updates when odom->base_footprint TF is unavailable (never assumes identity).
       - Enforces strict RMSE ceiling, inlier ratio, and continuous-tracking jump limits.
-      - Uses Zhang-Singh Hessian degeneracy remapping in long corridors so longitudinal pose never drifts.
+      - Uses Zhang-Singh Hessian degeneracy remapping in long corridors to reduce spurious longitudinal corrections.
       - Performs 360-degree coarse-to-fine relocalization on /initialpose.
     """
 
@@ -91,7 +91,14 @@ class G13DLocalizerNode(Node):
         )
         self._pending_relocalize = None
         self._latest_scan_pts = None
-        self._localized = False
+        self._scan_stamp = None
+        self._health = LocalizationHealth(
+            self.declare_parameter("scan_timeout_sec", 0.5).value,
+            self.declare_parameter("odom_timeout_sec", 0.35).value,
+            self.declare_parameter("tracking_timeout_sec", 1.5).value,
+        )
+        self._metrics = {}
+        self._last_odom = None
 
         self._tf_buffer = tf2_ros.Buffer()
         self._tf_listener = tf2_ros.TransformListener(self._tf_buffer, self)
@@ -141,60 +148,66 @@ class G13DLocalizerNode(Node):
         self._map_cloud_pub.publish(msg)
 
     def _on_scan_cloud(self, msg: PointCloud2) -> None:
+        stamp = Time.from_msg(msg.header.stamp)
+        if (msg.header.frame_id != self._base_frame
+                or not self._health.fresh_scan(self._now(), stamp.nanoseconds)
+                or (self._scan_stamp and stamp.nanoseconds <= self._scan_stamp.nanoseconds)):
+            return
         pts = unpack_xyz_pointcloud2(
             bytes(msg.data), msg.fields, msg.point_step, msg.width * msg.height, msg.is_bigendian
         )
         if len(pts) >= 10:
-            self._latest_scan_pts = voxel_downsample(pts, self._scan_voxel)
+            scan = voxel_downsample(pts, self._scan_voxel)
+            if len(scan) >= 15:
+                self._latest_scan_pts = scan
+                self._scan_stamp = stamp
+                self._health.scan = stamp.nanoseconds
 
     def _on_initial_pose(self, msg: PoseWithCovarianceStamped) -> None:
         p = msg.pose.pose.position
         q = msg.pose.pose.orientation
         yaw = quat_to_yaw((q.x, q.y, q.z, q.w))
+        self._health.reset()
+        self._latest_scan_pts = None
+        self._metrics = {}
+        self._publish_tf()
         self._pending_relocalize = (float(p.x), float(p.y), float(yaw))
         self.get_logger().info(
             f"Received /initialpose: x={p.x:.3f}, y={p.y:.3f}, yaw={yaw:.3f} rad — triggering 360 deg 3D relocalization"
         )
 
-    def _lookup_odom_to_base(self) -> Optional[np.ndarray]:
-        """Look up live odom->base_footprint TF; return None when unavailable."""
-        if not self._tf_buffer.can_transform(
-            self._odom_frame, self._base_frame, Time(), Duration(seconds=0.05)
-        ):
+    def _now(self):
+        return self.get_clock().now().nanoseconds
+
+    def _lookup_odom_to_base(self, stamp: Time) -> Optional[np.ndarray]:
+        try:
+            tf_msg = self._tf_buffer.lookup_transform(self._odom_frame, self._base_frame, stamp)
+        except tf2_ros.TransformException:
             return None
-        tf_msg = self._tf_buffer.lookup_transform(self._odom_frame, self._base_frame, Time())
         t = tf_msg.transform.translation
         q = tf_msg.transform.rotation
-        return se2_to_matrix(t.x, t.y, quat_to_yaw((q.x, q.y, q.z, q.w)))
-
-    def _publish_status(self, payload: dict) -> None:
-        msg = String()
-        msg.data = json.dumps(payload, sort_keys=True)
-        self._status_pub.publish(msg)
+        pose = se2_to_matrix(t.x, t.y, quat_to_yaw((q.x, q.y, q.z, q.w)))
+        return pose if np.isfinite(pose).all() else None
 
     def _run_icp_step(self) -> None:
-        if self._latest_scan_pts is None or len(self._latest_scan_pts) < 15:
+        if self._latest_scan_pts is None:
             return
-
-        T_odom_base = self._lookup_odom_to_base()
+        stamp = self._scan_stamp
+        scan, self._latest_scan_pts = self._latest_scan_pts, None
+        if not self._health.fresh_scan(self._now(), stamp.nanoseconds):
+            return
+        T_odom_base = self._lookup_odom_to_base(stamp)
         if T_odom_base is None:
-            self.get_logger().warning(
-                f"TF {self._odom_frame} -> {self._base_frame} unavailable; rejecting localization update",
-                throttle_duration_sec=3.0,
-            )
-            self._publish_status({
-                "localized": self._localized,
-                "tf_valid": False,
-                "reject_reason": "missing_odom_base_tf",
-            })
+            self._health.failed = "missing_odom_base_tf"
+            self._publish_tf()
             return
 
+        previous = self._T_map_odom
         reject_reason = ""
         if self._pending_relocalize is not None:
             ix, iy, iyaw = self._pending_relocalize
-            self._pending_relocalize = None
             res = global_yaw_relocalize(
-                self._latest_scan_pts,
+                scan,
                 self._map_index,
                 ix,
                 iy,
@@ -205,7 +218,6 @@ class G13DLocalizerNode(Node):
             )
             if res.converged:
                 self._T_map_odom = res.transform_4x4 @ np.linalg.inv(T_odom_base)
-                self._localized = True
                 self.get_logger().info(
                     f"3D Relocalization converged: inlier={res.inlier_ratio:.2f}, "
                     f"rmse={res.rmse_m:.3f}m, cond={res.condition_number:.1f}"
@@ -219,7 +231,7 @@ class G13DLocalizerNode(Node):
         else:
             T_map_base_pred = self._T_map_odom @ T_odom_base
             res = icp_register_3d(
-                self._latest_scan_pts,
+                scan,
                 self._map_index,
                 T_map_base_pred,
                 max_correspondence_dist=self._max_corr,
@@ -235,7 +247,7 @@ class G13DLocalizerNode(Node):
                 rx, ry, ryaw = matrix_to_se2(res.transform_4x4)
                 d_trans = math.hypot(rx - px, ry - py)
                 d_yaw = abs(math.atan2(math.sin(ryaw - pyaw), math.cos(ryaw - pyaw)))
-                if self._localized and (d_trans > self._max_jump_trans or d_yaw > self._max_jump_yaw):
+                if self._health.success and (d_trans > self._max_jump_trans or d_yaw > self._max_jump_yaw):
                     reject_reason = "correction_jump_exceeded"
                     self.get_logger().warning(
                         f"Rejected ICP jump: d_trans={d_trans:.2f}m, d_yaw={d_yaw:.2f}rad",
@@ -246,20 +258,34 @@ class G13DLocalizerNode(Node):
                     ox, oy, oyaw = matrix_to_se2(self._T_map_odom)
                     nx, ny, nyaw = matrix_to_se2(T_new_mo)
                     dyaw = math.atan2(math.sin(nyaw - oyaw), math.cos(nyaw - oyaw))
-                    a = self._alpha
+                    a = self._alpha if self._health.success else 1.0
                     self._T_map_odom = se2_to_matrix(
                         ox + a * (nx - ox),
                         oy + a * (ny - oy),
                         oyaw + a * dyaw,
                     )
-                    self._localized = True
             else:
                 reject_reason = res.reject_reason
 
+        if not res.converged:
+            reject_reason = reject_reason or "icp_failed"
+        if not np.isfinite(self._T_map_odom).all():
+            reject_reason = "invalid_solution"
+        if not self._health.fresh_scan(self._now(), stamp.nanoseconds):
+            # A full yaw search may outlast one scan. Keep a finite solution only
+            # as a seed. A separate fresh ICP fit must validate it before motion.
+            if self._pending_relocalize is not None and not reject_reason:
+                previous = self._T_map_odom
+                self._pending_relocalize = None
+            reject_reason = "stale_solution"
+        if reject_reason:
+            self._T_map_odom = previous
+        else:
+            self._health.success = stamp.nanoseconds
+            self._pending_relocalize = None
+        self._health.failed = reject_reason
         mx, my, myaw = matrix_to_se2(self._T_map_odom @ T_odom_base)
-        self._publish_status({
-            "localized": self._localized,
-            "tf_valid": True,
+        self._metrics = {
             "degenerate": res.degenerate,
             "condition_number": round(min(res.condition_number, 1e6), 2),
             "inlier_ratio": round(float(res.inlier_ratio), 3),
@@ -268,9 +294,37 @@ class G13DLocalizerNode(Node):
             "map_x": round(mx, 3),
             "map_y": round(my, 3),
             "map_yaw": round(myaw, 3),
-        })
+        }
+        self._publish_tf()
+
+    def _publish_status(self, payload):
+        self._status_pub.publish(String(data=json.dumps(payload)))
 
     def _publish_tf(self) -> None:
+        # Latest TF is only a liveness probe. ICP always uses the scan timestamp.
+        try:
+            latest = self._tf_buffer.lookup_transform(self._odom_frame, self._base_frame, Time())
+            odom = Time.from_msg(latest.header.stamp).nanoseconds
+            t, q = latest.transform.translation, latest.transform.rotation
+            yaw = quat_to_yaw((q.x, q.y, q.z, q.w))
+            if not all(math.isfinite(v) for v in (t.x, t.y, yaw)):
+                odom = 0
+            elif self._last_odom is not None:
+                prev, x, y, angle = self._last_odom
+                dt = (odom - prev) * 1e-9
+                dyaw = math.remainder(yaw - angle, 2 * math.pi)
+                if (dt < 0 or math.hypot(x - t.x, y - t.y) > 0.15 + 1.5 * dt
+                        or abs(dyaw) > 0.2 + 2.0 * dt):
+                    self._health.failed = "odom_jump"
+            if odom:
+                self._last_odom = odom, t.x, t.y, yaw
+        except tf2_ros.TransformException:
+            odom = 0
+        now = self._now()
+        status = self._health.status(now, odom)
+        self._publish_status({**self._metrics, **status})
+        if not status["localized"]:
+            return
         tx, ty, tyaw = matrix_to_se2(self._T_map_odom)
         qx, qy, qz, qw = rpy_to_quat(0.0, 0.0, tyaw)
         msg = TransformStamped()

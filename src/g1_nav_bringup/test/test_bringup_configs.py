@@ -131,3 +131,17 @@ def test_v1_and_v2_launch_contexts_resolve_cleanly(tmp_path):
         "use_collision_monitor": "true",
     })
     assert len(n3d._build_v2_nav_nodes(ctx_n3d)) >= 16
+
+
+def test_omni_envelope_covers_rotating_footprint_and_scan():
+    import math
+    cm = yaml.safe_load((CONFIG_DIR / "nav2_mppi_stvl_params.yaml").read_text())["collision_monitor"]["ros__parameters"]
+    stop, slow = [cm[name]["points"] for name in ("PolygonStop", "PolygonSlow")]
+    for axis in (0, 1):
+        radius = math.hypot(.24, .30)
+        assert min(slow[axis::2]) < min(stop[axis::2]) < -radius
+        assert max(slow[axis::2]) > max(stop[axis::2]) > radius
+    for cfg, key in [("pointcloud_to_laserscan", "range_min"), ("g1_scan_filter", "min_range")]:
+        assert yaml.safe_load((CONFIG_DIR / (cfg + ".yaml")).read_text())[cfg]["ros__parameters"][key] < .24
+    params = yaml.safe_load((CONFIG_DIR / "fast_lio_mid360.yaml").read_text())["/**"]["ros__parameters"]
+    assert params["mapping"]["extrinsic_est_en"] is False

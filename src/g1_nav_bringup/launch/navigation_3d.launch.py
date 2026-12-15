@@ -24,7 +24,6 @@ def _build_v2_nav_nodes(context):
             f"Unknown extrinsic_profile '{profile}'. Valid: {sorted(extrinsics.keys())}"
         )
     ext = extrinsics[profile]
-    invert_roll = abs(float(ext["roll"])) > 1.5
 
     map_yaml = LaunchConfiguration("map").perform(context).strip()
     pcd_map = LaunchConfiguration("pcd_map").perform(context).strip()
@@ -34,6 +33,8 @@ def _build_v2_nav_nodes(context):
         in ("true", "1", "yes", "on")
     )
 
+    if not use_cm and context.launch_configurations.get("enable_motion", "false").lower() in ("true", "1", "yes", "on"):
+        raise RuntimeError("3D motion requires Collision Monitor")
     if not Path(map_yaml).is_file():
         raise RuntimeError(f"2D Nav2 map YAML not found: {map_yaml}")
     if not Path(pcd_map).is_file():
@@ -83,6 +84,7 @@ def _build_v2_nav_nodes(context):
                 name="g1_fastlio_odom_bridge",
                 output="screen",
                 parameters=[
+                    fastlio_cfg,
                     {
                         "sensor_x": float(ext["x"]),
                         "sensor_y": float(ext["y"]),
@@ -118,8 +120,6 @@ def _build_v2_nav_nodes(context):
                 {
                     "input_topic": "/utlidar/cloud_livox_mid360",
                     "output_topic": "/g1/obstacle_cloud",
-                    "invert_roll_pi": invert_roll,
-                    "pitch_rad": float(ext["pitch"]),
                 }
             ],
         ),
@@ -296,6 +296,7 @@ def generate_launch_description():
                         "dry_run": ParameterValue(LaunchConfiguration("dry_run"), value_type=bool),
                         "enable_motion": ParameterValue(LaunchConfiguration("enable_motion"), value_type=bool),
                         "network_interface": LaunchConfiguration("network_interface"),
+                        "require_localization": True,
                         "cmd_vel_topic": "/cmd_vel",
                         "max_vx": ParameterValue(LaunchConfiguration("max_vx"), value_type=float),
                         "max_vy": ParameterValue(LaunchConfiguration("max_vy"), value_type=float),
