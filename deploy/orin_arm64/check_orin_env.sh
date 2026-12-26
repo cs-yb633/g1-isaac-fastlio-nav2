@@ -48,21 +48,26 @@ env = nav["environment"]
 for key in ("G1_NETWORK_INTERFACE", "G1_DDS_PEER", "ROS_DOMAIN_ID"):
     if env[key] != services["foxglove"]["environment"][key]:
         sys.exit("DDS mismatch: " + key)
-match = re.fullmatch(r"map:=/workspace/maps/([A-Za-z0-9_.-]+)/map[.]yaml",
-                     next(a for a in cmd if a.startswith("map:=")))
+maps = [a for a in cmd if a.startswith("map:=")]
+match = (re.fullmatch(r"map:=/workspace/maps/([A-Za-z0-9_.-]+)/map[.]yaml", maps[0])
+         if len(maps) == 1 else None)
 if not match or match[1] in (".", ".."):
     sys.exit("Invalid MAP_NAME")
+if [a for a in cmd if a.startswith("pcd_map:=")] != [f"pcd_map:=/workspace/maps/{match[1]}/map_3d.pcd"]:
+    sys.exit("Expected exactly one pcd_map in the selected map directory")
 print(env["G1_NETWORK_INTERFACE"], env["ROS_DOMAIN_ID"], match[1], env["G1_DDS_PEER"])
 ' <<< "$config")
 read -r G1_NETWORK_INTERFACE ROS_DOMAIN_ID map_name G1_DDS_PEER <<< "$settings"
 source ./dds_env.sh
 echo "DDS domain=$ROS_DOMAIN_ID iface=$G1_NETWORK_INTERFACE local=$G1_DDS_LOCAL peer=$G1_DDS_PEER"
 ip -br addr show dev "$G1_NETWORK_INTERFACE"
-for path in "../../maps/$map_name/map.yaml" "../../maps/$map_name/map_3d.pcd"; do
-  if [[ ! -r $path || ! -s $path ]]; then
-    if [[ -n $mode ]]; then problem "missing or empty $path"; else echo "WARN: prepare $path"; fi
+if ! python3 -B ./validate_map.py "../../maps/$map_name"; then
+  if [[ $mode == --service ]]; then
+    problem "invalid navigation map: $map_name"
+  else
+    echo "WARN: prepare a valid navigation map before starting the service"
   fi
-done
+fi
 for path in ../../waypoints ../../recordings; do
   [[ -d $path && -w $path ]] || problem "$path must exist and be writable by the deployment user"
 done

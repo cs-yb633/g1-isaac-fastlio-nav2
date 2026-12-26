@@ -33,7 +33,7 @@ Mid-360 DDS 发布端 ── 指定单播 peer ──► eth0 / en* ─┐
 
 ## 首次安装
 
-板端准备可用的 ARM64 Ubuntu、Docker Engine、Docker Compose v2 或更新版本、SSH、Python 3 和 iproute2。使用有 Docker 权限的非 root 用户。Docker 组具有主机管理权限，只授予可信维护人员。镜像内使用 Jammy 和 ROS 2 Humble。构建会访问 Docker Hub、Ubuntu、ROS、GitHub 和 PyPI。先检查 NVMe 空间、散热、电源、内存和时钟。
+板端准备可用的 ARM64 Ubuntu、Docker Engine、Docker Compose v2 或更新版本、SSH、Python 3 和 iproute2。宿主机上的地图检查还需要 `python3-yaml`、`python3-numpy`，使用 PNG 时另需 `python3-pil`。使用有 Docker 权限的非 root 用户。Docker 组具有主机管理权限，只授予可信维护人员。镜像内使用 Jammy 和 ROS 2 Humble。构建会访问 Docker Hub、Ubuntu、ROS、GitHub 和 PyPI。先检查 NVMe 空间、散热、电源、内存和时钟。
 
 在仓库根目录执行以下命令。初始化脚本创建 `maps/default/`、`waypoints/`、`recordings/` 及 `deploy/orin_arm64/.env`，填入当前 UID/GID，保留已有配置并构建镜像。它不启动容器，也不自动启用服务。
 
@@ -53,14 +53,16 @@ docker compose --env-file .env -f compose.orin.yaml config
 
 ## 地图与启动
 
-1. 在仓库 `maps/<MAP_NAME>/` 放置同一坐标系的 `map.yaml`、其 `image` 指向的栅格图（通常为 `map.pgm`）和 `map_3d.pcd`。YAML 使用相对路径。地图只读挂载。`waypoints/`、`recordings/` 可写并随容器重建保留，录制时明确将输出指向 `/workspace/recordings/`。
+1. 在仓库 `maps/<MAP_NAME>/` 放置同一坐标系的 `map.yaml`、其 `image` 指向的栅格图（通常为 `map.pgm`）和 `map_3d.pcd`。YAML 使用地图目录内的相对路径。使用真实目录，避免绝对符号链接。地图只读挂载。`waypoints/`、`recordings/` 可写并随容器重建保留，录制时明确将输出指向 `/workspace/recordings/`。
 2. 编辑本目录 `.env`，对照 [.env.orin.example](.env.orin.example) 核对 `MAP_NAME`、`EXTRINSIC_PROFILE` 和数据源。默认外参为 `g1_29dof_rev_1_0_inverted`，须与传感器安装方向一致。板端测试优先保留 `lo`、域 85。
 3. V2 直接订阅 `/utlidar/cloud_livox_mid360` 与 `/utlidar/imu_livox_mid360`，需由同域数据源或录包回放提供。镜像编入 Livox 驱动，导航启动文件不会自动启动第二个雷达驱动。回放数据必须与 ROS 时钟和 TF 时间匹配，历史时间戳会被当前 V2 新鲜度门拒绝。
-4. 以下命令均在 `deploy/orin_arm64` 执行。`--service` 额外检查地图文件及安全参数。前台测试结束按 Ctrl+C，再执行 `down`。
+4. 以下命令均在 `deploy/orin_arm64` 执行。可先运行 `python3 -B validate_map.py ../../maps/default`，按实际目录替换 `default`。此命令只读地图，无需 Docker、ROS 或板端环境。`check_orin_env.sh` 在安装准备阶段只提醒地图问题，加 `--service` 后会阻止启动，并核对 Compose 的 `map` 和 `pcd_map` 都来自选定目录。前台测试结束按 Ctrl+C，再执行 `down`。
+
+[启动检查](validate_map.py) 会解析 YAML，核对分辨率、原点、阈值、模式和栅格内容。支持 8 位 PGM（P5、P2）及 PNG。PCD 使用项目定位器支持的 ASCII 或未压缩二进制格式，字段、宽高、点数和数据长度须一致。所有 XYZ 坐标都须有限，单轴绝对值不超过 1,000 m。按定位器默认 0.15 m 体素降采样后须至少保留 10 个点。检查不能证明点云与栅格配准正确，部署前仍需核对坐标系。
 
 ```bash
-./check_orin_env.sh --service
-docker compose --env-file .env -f compose.orin.yaml up --no-build --pull never --abort-on-container-exit
+./check_orin_env.sh --service &&
+  docker compose --env-file .env -f compose.orin.yaml up --no-build --pull never --abort-on-container-exit
 docker compose --env-file .env -f compose.orin.yaml down --timeout 30
 ```
 
@@ -132,7 +134,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:127.0.0.1:8765 orin-host
 
 ## 回归与离线联调
 
-在仓库根目录运行 `bash -n deploy/orin_arm64/*.sh deploy/foxglove/*.sh` 及 `python3 -m pytest -v deploy/tests/test_deploy_configs.py`。测试依赖 PyYAML 和 pytest，逐个验证脚本、锁定值、配置、发布策略和布局。
+在仓库根目录运行 `python3 -B -m pytest -v deploy/tests`。测试依赖 PyYAML、NumPy、Pillow 和 pytest，逐个验证脚本语法、锁定值、配置、发布策略和布局。地图用例包含项目导出的有效地图及损坏样本，并用模拟的宿主机命令验证 `--service` 的退出码。
 
 下列联调使用已构建的 ARM64 镜像，仅在断网容器中运行，不启动导航或机器人 SDK。它验证合成的 14 路显示流、初始位姿、导航目标、两种软急停消息、原始 IMU 过滤和对速度发布的拒绝。
 
