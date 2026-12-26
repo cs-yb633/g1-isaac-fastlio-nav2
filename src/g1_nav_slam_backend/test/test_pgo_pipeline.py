@@ -206,6 +206,37 @@ def test_export_snapshot_excludes_frames_recorded_later(tmp_path):
     assert backend.snapshot().save(tmp_path)["keyframes"] == 2
 
 
+def test_reject_bad_fastlio_pairs_before_anchoring(tmp_path):
+    room = _room()
+    rclpy.init(args=["--ros-args", "-p", f"output_dir:={tmp_path}"])
+    node = G1PgoNode()
+    try:
+        def consume(odom, cloud):
+            node._enqueue(odom, cloud)
+            node._worker.submit(lambda: None).result()  # drain the recording queue
+            assert not node._fatal
+
+        for axis, value in (("x", 4.01e24), ("y", -1000.01), ("z", 1000.01), ("x", math.nan)):
+            odom, cloud = _messages(room, 1, 0., 0.)
+            setattr(odom.pose.pose.position, axis, value)
+            consume(odom, cloud)
+        consume(*_messages(room, 0, 0., 0.))  # odometry at zero, cloud at 10 ms
+        odom, cloud = _messages(room, 0, 0., 0.)
+        odom.header.stamp.nanosec, cloud.header.stamp.nanosec = 10000000, 0
+        consume(odom, cloud)
+        assert node._invalid == 6 and not node._backend.store
+
+        consume(*_messages(room, 1, 1000., 0.))
+        odom, cloud = _messages(room, 1, 0., 0.)
+        cloud.header.stamp.nanosec += 10000000  # newer cloud, duplicate odometry
+        consume(odom, cloud)
+        assert node._invalid == 7
+        np.testing.assert_allclose(node._backend.store.poses, [[1000., 0., 0.]], atol=1e-8)
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
 def test_inverted_world_and_padded_organized_cloud(tmp_path):
     room = _room()
     odom, cloud = _messages(room, 1, 1., 2., yaw=0.4)

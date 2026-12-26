@@ -80,6 +80,7 @@ class G1PgoNode(Node):
             raise FileExistsError(f"Use a fresh output_dir or replay {store.directory} offline")
         self._backend = LoopClosureBackend(store, config)
         self._snapshot = self._backend.status()
+        self._last_odom_stamp = 0.0
         self._invalid = 0
         self._dropped = 0
         self._fatal = ""
@@ -119,13 +120,18 @@ class G1PgoNode(Node):
                 or cloud.header.frame_id != self._local_frame):
             raise ValueError("Expected odometry child and local cloud in the same configured frame")
         stamp = cloud.header.stamp.sec + cloud.header.stamp.nanosec * 1e-9
+        odom_stamp = odom.header.stamp.sec + odom.header.stamp.nanosec * 1e-9
         last = self._backend.store.metadata
-        if last and stamp <= last[-1].stamp_sec:
-            raise ValueError("Out-of-order cloud timestamp")
+        if not math.isfinite(stamp) or stamp <= 0 or (last and stamp <= last[-1].stamp_sec):
+            raise ValueError("Invalid or out-of-order cloud timestamp")
+        if not math.isfinite(odom_stamp) or odom_stamp <= self._last_odom_stamp:
+            raise ValueError("Invalid or out-of-order odometry timestamp")
         p, q = odom.pose.pose.position, odom.pose.pose.orientation
         quat = np.array([q.x, q.y, q.z, q.w])
         norm = np.linalg.norm(quat)
-        if not np.isfinite([p.x, p.y, p.z, norm]).all() or abs(norm - 1.) >= 0.01:
+        # Match FastLioOdomBridge before a corrupt first sample becomes the fixed anchor.
+        if (any(not math.isfinite(v) or abs(v) > 1000.0 for v in (p.x, p.y, p.z))
+                or not math.isfinite(norm) or abs(norm - 1.) > 0.01):
             raise ValueError("Invalid odometry position or quaternion")
         # Rotate both the trajectory and the cloud basis if the FAST-LIO
         # initialization frame is tilted or inverted with respect to gravity.
@@ -133,9 +139,11 @@ class G1PgoNode(Node):
         quat = (self._level * Rotation.from_quat(quat)).as_quat()
         yaw = quat_to_yaw(quat)
         pose = np.array([x, y, yaw])
-        if not is_keyframe(last[-1].pose if last else None, pose, self._translation, self._rotation):
-            return None
-        return Keyframe(stamp, pose, float(z), _local_points(cloud, quat, yaw, self._scan_voxel))
+        frame = None
+        if is_keyframe(last[-1].pose if last else None, pose, self._translation, self._rotation):
+            frame = Keyframe(stamp, pose, float(z), _local_points(cloud, quat, yaw, self._scan_voxel))
+        self._last_odom_stamp = odom_stamp
+        return frame
 
     def _consume(self, odom, cloud):
         try:
