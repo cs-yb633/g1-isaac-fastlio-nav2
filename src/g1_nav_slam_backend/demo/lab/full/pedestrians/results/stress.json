@@ -1,0 +1,50 @@
+{
+  "passed": false,
+  "step": 3277,
+  "step_start_s": 16.38,
+  "scenario": {
+    "trigger": 7.1,
+    "names": [
+      "coral",
+      "teal",
+      "violet"
+    ],
+    "lanes": [
+      [
+        6.91,
+        3.65,
+        -1.9,
+        1.02,
+        0.0,
+        1.1,
+        0.98
+      ],
+      [
+        7.72,
+        0.08,
+        4.45,
+        0.95,
+        0.55,
+        1.15,
+        1.04
+      ],
+      [
+        8.53,
+        2.88,
+        -1.08,
+        0.92,
+        0.2,
+        1.12,
+        1.0
+      ]
+    ],
+    "ramp": 0.42
+  },
+  "unexpected_contact": [
+    [
+      "teal_right_forearm_hand",
+      "left_wrist_yaw_link"
+    ]
+  ],
+  "fallen": false
+}

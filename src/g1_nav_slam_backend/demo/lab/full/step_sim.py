@@ -13,6 +13,7 @@ import numpy as np
 import onnxruntime as ort
 import torch
 from avoidance import cart
+from pedestrians import people
 from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, os.environ["WALKING_DIR"])
@@ -64,8 +65,12 @@ class Service:
         self.d = sim.data
         if self.m.opt.timestep != 0.005 or sim.config["control_decimation"] != 4:
             raise RuntimeError("Expected 200 Hz physics and 50 Hz policy")
-        self.has_cart = cart.body_id(self.m) is not None
-        self.cart_trigger = None
+        self.actor = None
+        if people.body_groups(self.m):
+            self.actor = people
+        elif cart.body_id(self.m) is not None:
+            self.actor = cart
+        self.motion_trigger = None
         self.floor = self.m.geom("ldt_ground__slab").id
         self.pelvis = self.m.body("pelvis").id
         self.feet = [
@@ -106,7 +111,8 @@ class Service:
                 qpos=self.d.qpos.tolist(),
                 qvel=self.d.qvel.tolist(),
                 frames=self.frames,
-                cart_trigger=self.cart_trigger,
+                motion_trigger=self.motion_trigger,
+                cart_trigger=self.motion_trigger if self.actor is cart else None,
                 unexpected_contact=sorted(self.unexpected),
                 fallen=self.fallen,
             )
@@ -159,13 +165,13 @@ class Service:
             if self.loop.last_result != "sent":
                 raise RuntimeError("Simulated FSM gate rejected command")
             self.sim.control_dict["loco_cmd"][:] = delivered
-        if self.has_cart:
-            if self.cart_trigger is None and self.cmd[0] > 0.01:
-                self.cart_trigger = self.sim.counter / 200.0
-                Path("cart.json").write_text(
-                    json.dumps(cart.scenario(self.cart_trigger))
+        if self.actor:
+            if self.motion_trigger is None and self.cmd[0] > 0.01:
+                self.motion_trigger = self.sim.counter / 200.0
+                Path("cart.json" if self.actor is cart else "people.json").write_text(
+                    json.dumps(self.actor.scenario(self.motion_trigger))
                 )
-            cart.place(self.d, self.d.time, self.cart_trigger)
+            self.actor.place(self.d, self.d.time, self.motion_trigger)
         return True
 
     def sync(self):
@@ -194,6 +200,21 @@ class Service:
                 )
             )
             self.contact[:] = False
+        if self.actor is people and (self.unexpected or self.fallen):
+            # Do not drive a kinematic pedestrian through the robot while
+            # waiting for the next 100 ms request or the standing interval.
+            self.loop.stop(self.d.time)
+            failure = dict(
+                passed=False,
+                step=self.sim.counter,
+                step_start_s=round(self.d.time - self.m.opt.timestep, 6),
+                scenario=people.scenario(self.motion_trigger),
+                unexpected_contact=sorted(self.unexpected),
+                fallen=self.fallen,
+            )
+            Path("failure.json").write_text(json.dumps(failure, indent=2) + "\n")
+            self.reply()
+            raise SystemExit("Pedestrian simulation stopped at first failed step")
         self.remaining -= 1
         if not self.remaining:
             self.complete_request()

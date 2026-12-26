@@ -33,7 +33,9 @@ cat "$WORK/verify_step.json"
 
 正常答复包含 t（秒）、qpos（36）、qvel（35）、frames、unexpected_contact、fallen。frames 按每 5 ms 一个 qpos 排列，不含上一条请求的末帧，非空时最后一帧等于 qpos。第 i 帧（从 0 起）时间为 t − (steps − 1 − i) × 0.005。qpos 前七项为世界坐标 xyz、四元数 wxyz。unexpected_contact 是累计的非足底场景接触名称对，fallen 表示骨盆是否曾低于 0.48 m。格式错误返回含 error 的对象。
 
-答复还包含 `cart_trigger`。仅在[避障场景](avoidance/README.md)收到首条前进命令后，它才记录触发时刻，其余时间为 `null`。传感器仿真使用这一时间同步车体运动，导航客户端只收到扫描完成的序号。
+答复中的 `motion_trigger` 用于同步[行人](pedestrians/README.md)或[推车](avoidance/README.md)的物理步与激光采样。首次收到前进速度大于 0.01 m/s 的指令后开始计时，此前为 `null`。推车场景还保留了 `cart_trigger`。这些字段只送给传感器仿真，导航客户端收到扫描完成的序号并读取点云与 IMU。
+
+行人场景若发生非足底场景接触或跌倒，物理进程在该步发出停止指令，写入 `nav/failure.json` 并以非零状态退出，不再推进站立阶段。
 
 ## 记录
 

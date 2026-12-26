@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>Unitree G1 · LiDAR–inertial mapping &amp; autonomous navigation</b><br>
-  用 FAST-LIO2 建图，让 Nav2 带着 G1 绕开障碍、走到目标点。
+  用 FAST-LIO2 建图，让 Nav2 带着 G1 避让行人、绕开障碍、走到目标点。
 </p>
 
 <p align="center">
@@ -13,12 +13,32 @@
 </p>
 
 <p align="center">
-  <a href="src/g1_nav_slam_backend/demo/lab/full/avoidance/README.md">避障复现</a> ·
+  <a href="src/g1_nav_slam_backend/demo/lab/full/pedestrians/README.md">行人横穿</a> ·
+  <a href="src/g1_nav_slam_backend/demo/lab/full/avoidance/README.md">推车绕行</a> ·
   <a href="src/g1_nav_slam_backend/demo/lab/full/README.md">建图与导航</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="docs/REAL_ROBOT_GUIDE.md">实机指南</a> ·
   <a href="#开发文档">开发文档</a>
 </p>
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/cs-yb633/g1-isaac-fastlio-nav2/main/docs/media/g1_pedestrians.mp4"><img src="docs/media/g1_pedestrians.gif" width="864" alt="实验室仿真中，三名行人来回横穿路线，G1 先后停下让行，路面清空后继续走到绿色目标圈。"></a>
+  <br>
+  <b>三人横穿，G1 停下让行再出发</b> · MuJoCo 仿真 · 2× 预览<br>
+  <a href="https://raw.githubusercontent.com/cs-yb633/g1-isaac-fastlio-nav2/main/docs/media/g1_pedestrians.mp4">▶ 原速视频 · 28 秒</a> ·
+  <a href="src/g1_nav_slam_backend/demo/lab/full/pedestrians/README.md">复跑步骤与测试边界</a> ·
+  <a href="src/g1_nav_slam_backend/demo/lab/full/pedestrians/results/demo.json">逐帧验收</a>
+</p>
+
+三名行人按各自的节奏走一个来回。只给 Nav2 **一个终点**，途中没有人工暂停或再次下发目标。左上角显示实时激光扫描、蓝色规划线和黄色定位轨迹，底部显示 G1 收到的速度指令。
+
+| 横穿初始路线 | 停让后恢复前进 | 人与 G1 最小间隙 | 从规划到成功回执 |
+| :---: | :---: | :---: | :---: |
+| **6 次** | **3 次** | **18.3 cm** | **26.4 s** |
+
+这组往返测试连续三次到达。另一次[更密集的连续折返测试](src/g1_nav_slam_backend/demo/lab/full/pedestrians/results/stress.json)中，行人的右手碰到了 G1 左腕。本页演示均为仿真，行走使用宇树官方 [SDK2 LocoClient](https://github.com/unitreerobotics/unitree_sdk2_python/blob/65691c8a8bc53b98d3976dba4dbf9d5d20b2e7f5/unitree_sdk2py/g1/loco/g1_loco_client.py)，传输端在进程内模拟，未连接真机。
+
+## 推车挡路时，G1 如何绕行
 
 <p align="center">
   <a href="https://raw.githubusercontent.com/cs-yb633/g1-isaac-fastlio-nav2/main/docs/media/g1_cart.mp4"><img src="docs/media/g1_cart.gif" width="864" alt="MuJoCo 实验室仿真中，橙色推车移入 G1 的路线。Nav2 重规划，G1 从右侧绕过推车并到达绿色目标圈。"></a>
@@ -29,13 +49,13 @@
   <a href="src/g1_nav_slam_backend/demo/lab/full/avoidance/results/repeat.json">独立复跑</a>
 </p>
 
-只给 Nav2 **一个终点**。G1 出发后，橙色推车从侧面移入通道，停在建图时空着的位置。白色虚线是最初的路线，蓝线是 Nav2 当前的规划，黄线是 G1 的定位轨迹。左上角显示在线激光扫描，橙色车形用于回放标注。
+G1 出发后，橙色推车从侧面移入通道，停在建图时空着的位置。白色虚线是最初的路线，蓝线是 Nav2 当前的规划，黄线是 G1 的定位轨迹。左上角显示在线激光扫描，橙色车形用于回放标注。
 
 | 原路线穿过车位的长度 | 全身与车体最小间隙 | 回执时骨盆距目标 | Nav2 回执 |
 | :---: | :---: | :---: | :---: |
 | **66.5 cm** | **53.7 cm** | **5.63 cm** | **SUCCEEDED** |
 
-以上是视频这一轮的测量值。以 200 Hz 回放 7,280 个物理步，检查 G1 全身与推车的碰撞几何体，未发生碰撞或跌倒。行走使用宇树官方 [SDK2 LocoClient](https://github.com/unitreerobotics/unitree_sdk2_python/blob/65691c8a8bc53b98d3976dba4dbf9d5d20b2e7f5/unitree_sdk2py/g1/loco/g1_loco_client.py)，传输端在进程内模拟，未连接真机。
+逐步回放了 7,280 个物理步，未发现推车接触或跌倒。
 
 ## 更多演示
 
@@ -60,7 +80,7 @@ docker compose run --rm -e ROS_LOCALHOST_ONLY=1 g1-nav bash -ec '
 '
 ```
 
-- **复现首页演示**　按照[仿真环境说明](src/g1_nav_slam_backend/demo/lab/full/README.md#复跑)准备实验室场景、G1 网格、步态权重和 FAST-LIO2 工作区。先生成地图，再用[推车场景](src/g1_nav_slam_backend/demo/lab/full/avoidance/README.md#复跑)复用同一张地图。外部场景和权重需另行准备。
+- **复现首页演示**　按照[仿真环境说明](src/g1_nav_slam_backend/demo/lab/full/README.md#复跑)准备实验室场景、G1 网格、步态权重和 FAST-LIO2 工作区。先生成地图，再用[行人场景](src/g1_nav_slam_backend/demo/lab/full/pedestrians/README.md#复跑)或[推车场景](src/g1_nav_slam_backend/demo/lab/full/avoidance/README.md#复跑)复用同一张地图。外部场景和权重需另行准备。
 - **连接 G1**　先按[实机指南](docs/REAL_ROBOT_GUIDE.md)核对网卡、雷达安装方向、坐标系和运动状态，再运行 `./scripts/check_g1.sh`。导航脚本默认使用 `dry_run`。仿真结果不能替代实机制动与避障测试。
 
 ## 如何选择导航配置

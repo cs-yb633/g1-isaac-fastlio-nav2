@@ -18,8 +18,15 @@ def main():
         raise SystemExit("Run in Docker with --network none and ROS_LOCALHOST_ONLY=1")
     params = str(Path(__file__).resolve().with_name("nav2_lab.yaml"))
     profiles = [params]
-    if os.environ.get("CART_FROM_MAP") == "1":
-        profiles.append(str(Path(__file__).resolve().parents[1] / "avoidance/nav2.yaml"))
+    scenario = os.environ.get("LAB_SCENARIO")
+    if scenario in ("cart", "people"):
+        profiles.append(
+            str(Path(__file__).resolve().parents[1] / "avoidance/nav2.yaml")
+        )
+    if scenario == "people":
+        profiles.append(
+            str(Path(__file__).resolve().parents[1] / "pedestrians/nav2.yaml")
+        )
     names, nodes = [], []
 
     def add(package, executable, *, remap=()):

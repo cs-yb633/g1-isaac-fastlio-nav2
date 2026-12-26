@@ -2,11 +2,20 @@
 # Isolated, accelerated simulation. No hardware backend or host ROS networking.
 set -euo pipefail
 base=
-if [[ $# == 2 && $1 == --cart-from ]]; then
+scenario=
+unset G1_LAB_CONTINUOUS
+if [[ $# != 0 ]]; then
+    if [[ $# != 2 ]]; then
+        echo "Usage: $0 [--cart-from | --people-from | --people-stress-from] COMPLETED_RUN" >&2
+        exit 2
+    fi
+    case "$1" in
+        --cart-from) scenario=cart ;;
+        --people-from) scenario=people ;;
+        --people-stress-from) scenario=people; export G1_LAB_CONTINUOUS=1 ;;
+        *) echo "Unknown scenario: $1" >&2; exit 2 ;;
+    esac
     base=$(realpath "$2")
-elif [[ $# != 0 ]]; then
-    echo "Usage: $0 [--cart-from COMPLETED_RUN]" >&2
-    exit 2
 fi
 D=$(cd -- "$(dirname -- "$0")" && pwd)
 export WALKING_DIR=$(cd "$D/../walking" && pwd)
@@ -34,13 +43,22 @@ ros=(docker run --rm -i --network none -u "$(id -u):$(id -g)" --shm-size=512m
     -e HOME=/tmp -e ROS_DOMAIN_ID=84 -e ROS_LOCALHOST_ONLY=1 -e OPENBLAS_NUM_THREADS=1
     -e PYTHONDONTWRITEBYTECODE=1 -e OMP_NUM_THREADS=1 -v "$NAV_WS/src:/ws/src:ro"
     -v "$D:/scripts:ro" -v "$LIO:/lio:ro" --tmpfs /lio/src/FAST_LIO/Log:rw,mode=1777
-    -e CART_FROM_MAP="${base:+1}" -v "$R:/runlab" -w /tmp --entrypoint bash "${ROS_IMAGE:-g1lab-nav:humble}" -s)
+    -e LAB_SCENARIO="$scenario" -v "$R:/runlab" -w /tmp --entrypoint bash "${ROS_IMAGE:-g1lab-nav:humble}" -s)
 if [[ -n $base ]]; then
-    # The survey predates the cart. Copy its reference poses only after navigation.
+    # Add moving actors only to navigation. Copy reference poses only after navigation.
     mkdir survey/pgo
     cp -r "$base/grid" "$base/grid.json" .
     cp "$base/survey/pgo/map_3d_pgo.pcd" survey/pgo/
-    "$PY" "$D/avoidance/cart.py" "$base/survey/scene.xml" nav/scene.xml
+    if [[ $scenario == people ]]; then
+        generator=pedestrians/people.py
+        verifier=pedestrians/verify_people.py
+        report=pedestrians.json
+    else
+        generator=avoidance/cart.py
+        verifier=avoidance/verify_avoidance.py
+        report=avoidance.json
+    fi
+    "$PY" "$D/$generator" "$base/survey/scene.xml" nav/scene.xml
     ln -s "$(realpath "$base/survey/meshes")" nav/meshes
     export SCENE="$R/nav/scene.xml"
 else
@@ -104,8 +122,14 @@ bash /scripts/navstart/start_nav.sh > /runlab/nav/nav2.log 2>&1 &
 navpid=$!
 trap 'kill -INT "$navpid" 2>/dev/null || true; wait "$navpid" || true' EXIT
 args=()
-if [[ -n $CART_FROM_MAP ]]; then args=(--goal 3.30 -0.85 -0.28); fi
-timeout 360 python3 -u /scripts/navigation.py "${args[@]}" 2>&1 | tee /runlab/nav/client.log
+case "$LAB_SCENARIO" in
+    cart) args=(--goal 3.30 -0.85 -0.28) ;;
+    people) args=(--goal 3.22 -0.25 0.0) ;;
+esac
+if ! timeout 360 python3 -u /scripts/navigation.py "${args[@]}" 2>&1 | tee /runlab/nav/client.log; then
+    if [[ -f /runlab/nav/failure.json ]]; then cat /runlab/nav/failure.json; fi
+    exit 1
+fi
 NAV
 wait "$sensor" || { cat nav/sense.log; exit 1; }
 sensor=
@@ -115,8 +139,8 @@ trap - EXIT
 if [[ -n $base ]]; then
     cp "$base/survey/evaluation_only.npy" survey/
     "$PY" "$D/evaluate.py" --root "$R" --stage nav --out "$R/metrics.json"
-    "${isolated[@]}" "${wbc_env[@]}" "$WBC_PY" "$D/avoidance/verify_avoidance.py" \
-        --root "$R" --out "$R/avoidance.json"
+    "${isolated[@]}" "${wbc_env[@]}" "$WBC_PY" "$D/$verifier" \
+        --root "$R" --out "$R/$report"
 else
     "$PY" "$D/evaluate.py" --root "$R" --out "$R/metrics.json"
 fi

@@ -1,0 +1,22 @@
+# Wider observation zones for cross traffic, in base_footprint metres.
+collision_monitor:
+  ros__parameters:
+    PolygonStop:
+      points: [0.78, 0.74, 0.78, -0.74, 0.10, -0.74, 0.10, 0.74]
+    PolygonSlow:
+      points: [1.15, 0.99, 1.15, -0.99, 0.10, -0.99, 0.10, 0.99]
+
+# Short-lived crossings are handled by the live local obstacle layer and
+# collision monitor. Avoid chasing successive pedestrian positions globally.
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      plugins: ["static_layer", "inflation_layer"]
+
+# Continue publishing zero while the local path is temporarily blocked.
+# Let a pedestrian clear the path without restarting the FollowPath action.
+controller_server:
+  ros__parameters:
+    failure_tolerance: 3.0
+    FollowPath:
+      min_approach_linear_velocity: 0.18

@@ -1,0 +1,337 @@
+{
+  "passed": true,
+  "method": "MuJoCo collision geometry at 5 ms intervals. Pedestrian lane centers cross the first global plan before goal receipt.",
+  "event": {
+    "trigger": 7.3,
+    "names": [
+      "coral",
+      "teal",
+      "violet"
+    ],
+    "lanes": [
+      [
+        6.91,
+        3.25,
+        -2.05,
+        0.74,
+        0.0,
+        1.1,
+        0.98
+      ],
+      [
+        7.72,
+        0.08,
+        3.8,
+        1.1,
+        0.55,
+        1.15,
+        1.04
+      ],
+      [
+        8.53,
+        2.88,
+        -1.08,
+        0.8,
+        3.15,
+        1.12,
+        1.0
+      ]
+    ],
+    "ramp": 0.42
+  },
+  "plans": {
+    "original_plan_s": 7.194999,
+    "plans_recorded": 21,
+    "crossings_before_arrival": 6,
+    "crossings_ahead": 5,
+    "people_crossing_both_ways": [
+      "coral",
+      "teal",
+      "violet"
+    ],
+    "peak_distance_to_original_polyline_m": 0.07124468015369717
+  },
+  "people": {
+    "coral": {
+      "minimum_clearance_m": 0.36213418146706866,
+      "collision_geoms": 20,
+      "closest_time_s": 9.75,
+      "nearest_robot_body": "right_hand_index_1_link",
+      "nearest_person_body": "coral_right_forearm",
+      "nearest_geom_ids": [
+        3527,
+        3368
+      ],
+      "nearest_segment_world_m": [
+        [
+          6.264492006229438,
+          1.7488566103192695,
+          0.8219629523119729
+        ],
+        [
+          6.625289402494364,
+          1.7197981500193857,
+          0.8330087714429335
+        ]
+      ],
+      "crossings": [
+        {
+          "time_s": 9.340950788375917,
+          "xy_world_m": [
+            6.91,
+            1.895096416601776
+          ],
+          "direction": "left_to_right",
+          "clearance_m": 0.3844897584557443,
+          "ahead_m": 1.0495216604902655,
+          "lidar_hits_around_crossing": 1289
+        },
+        {
+          "time_s": 21.523373535948345,
+          "xy_world_m": [
+            6.91,
+            1.895096416601776
+          ],
+          "direction": "right_to_left",
+          "clearance_m": 0.4148195976007475,
+          "ahead_m": -0.7457080517394538,
+          "lidar_hits_around_crossing": 2115
+        }
+      ],
+      "crossing_count": 2,
+      "lidar_hits_during_navigation": 40349,
+      "scans_with_hits": 263
+    },
+    "teal": {
+      "minimum_clearance_m": 0.3054315619357223,
+      "collision_geoms": 20,
+      "closest_time_s": 14.715,
+      "nearest_robot_body": "left_hand_index_1_link",
+      "nearest_person_body": "teal_right_forearm",
+      "nearest_geom_ids": [
+        3497,
+        3397
+      ],
+      "nearest_segment_world_m": [
+        [
+          7.115209047286747,
+          2.051630123253884,
+          0.8211397921147644
+        ],
+        [
+          7.420557649375011,
+          2.0445138106678264,
+          0.8213080907037751
+        ]
+      ],
+      "crossings": [
+        {
+          "time_s": 9.643628540859542,
+          "xy_world_m": [
+            7.72,
+            1.8219913949456141
+          ],
+          "direction": "right_to_left",
+          "clearance_m": 1.1741921509919488,
+          "ahead_m": 1.85962569711876,
+          "lidar_hits_around_crossing": 398
+        },
+        {
+          "time_s": 14.810007822775798,
+          "xy_world_m": [
+            7.72,
+            1.8219913949456141
+          ],
+          "direction": "left_to_right",
+          "clearance_m": 0.33767441651065944,
+          "ahead_m": 1.0263561947113757,
+          "lidar_hits_around_crossing": 1447
+        }
+      ],
+      "crossing_count": 2,
+      "lidar_hits_during_navigation": 40669,
+      "scans_with_hits": 263
+    },
+    "violet": {
+      "minimum_clearance_m": 0.18287091886391282,
+      "collision_geoms": 21,
+      "closest_time_s": 21.18,
+      "nearest_robot_body": "left_hand_index_1_link",
+      "nearest_person_body": "violet_left_forearm",
+      "nearest_geom_ids": [
+        3497,
+        3417
+      ],
+      "nearest_segment_world_m": [
+        [
+          8.057893096913572,
+          2.0276461748568546,
+          0.8195264543382751
+        ],
+        [
+          8.239384186714895,
+          2.0316373358858013,
+          0.8415906316966347
+        ]
+      ],
+      "crossings": [
+        {
+          "time_s": 12.071251727012644,
+          "xy_world_m": [
+            8.53,
+            1.750998618389494
+          ],
+          "direction": "left_to_right",
+          "clearance_m": 1.7395528830472797,
+          "ahead_m": 2.418443917977832,
+          "lidar_hits_around_crossing": 327
+        },
+        {
+          "time_s": 20.6887482729867,
+          "xy_world_m": [
+            8.53,
+            1.750998618389494
+          ],
+          "direction": "right_to_left",
+          "clearance_m": 0.21894052404470604,
+          "ahead_m": 0.8824282018466474,
+          "lidar_hits_around_crossing": 1713
+        }
+      ],
+      "crossing_count": 2,
+      "lidar_hits_during_navigation": 51577,
+      "scans_with_hits": 261
+    }
+  },
+  "clearance": {
+    "mujoco_version": "3.3.4",
+    "physics_hz": 200,
+    "sampled_states": 7341,
+    "end_time_s": 36.7,
+    "minimum_clearance_m": 0.18287091886391282,
+    "closest_time_s": 21.18,
+    "closest_person": "violet",
+    "robot_collision_geoms": 52,
+    "scene_collision_geoms_excluding_floor": 992,
+    "minimum_person_scene_m": 0.432047913459259,
+    "minimum_person_person_m": 0.195280770348978,
+    "minimum_pelvis_height_m": 0.7374983064522533,
+    "fallen": false,
+    "unexpected_external_contacts": 0
+  },
+  "responses": [
+    {
+      "person": "coral",
+      "slow_s": 7.9,
+      "resume_s": 11.2,
+      "crossing_s": 9.340950788375917,
+      "stop_s": 8.8,
+      "zero_forward_s": 1.0,
+      "zero_twist_s": 1.0,
+      "longest_zero_twist_s": 0.6,
+      "pelvis_displacement_during_longest_stop_m": 0.03044260158024482,
+      "prior_vx_mps": 0.27499999999999997,
+      "minimum_abs_vx_mps": 0.0,
+      "resumed_vx_mps": 0.3,
+      "progress_after_resume_m": 0.3458381282514844,
+      "hits_during_episode": 7368,
+      "max_raw_vx_mps": 0.3,
+      "max_smoothed_vx_mps": 0.3,
+      "monitor_stop_samples": 10,
+      "monitor_slow_samples": 23
+    },
+    {
+      "person": "teal",
+      "slow_s": 13.8,
+      "resume_s": 16.1,
+      "crossing_s": 14.810007822775798,
+      "stop_s": 14.3,
+      "zero_forward_s": 0.9,
+      "zero_twist_s": 0.9,
+      "longest_zero_twist_s": 0.9,
+      "pelvis_displacement_during_longest_stop_m": 0.010940553094123368,
+      "prior_vx_mps": 0.3,
+      "minimum_abs_vx_mps": 0.0,
+      "resumed_vx_mps": 0.3,
+      "progress_after_resume_m": 0.34704344526077663,
+      "hits_during_episode": 5479,
+      "max_raw_vx_mps": 0.3,
+      "max_smoothed_vx_mps": 0.3,
+      "monitor_stop_samples": 9,
+      "monitor_slow_samples": 14
+    },
+    {
+      "person": "violet",
+      "slow_s": 19.5,
+      "resume_s": 24.5,
+      "crossing_s": 20.6887482729867,
+      "stop_s": 19.700000000000003,
+      "zero_forward_s": 2.4,
+      "zero_twist_s": 2.4,
+      "longest_zero_twist_s": 2.4,
+      "pelvis_displacement_during_longest_stop_m": 0.03461707393341691,
+      "prior_vx_mps": 0.3,
+      "minimum_abs_vx_mps": 0.0,
+      "resumed_vx_mps": 0.3,
+      "progress_after_resume_m": 0.225148169520691,
+      "hits_during_episode": 14195,
+      "max_raw_vx_mps": 0.3,
+      "max_smoothed_vx_mps": 0.3,
+      "monitor_stop_samples": 18,
+      "monitor_slow_samples": 26
+    }
+  ],
+  "goal": {
+    "time_s": 33.594999,
+    "goal": [
+      3.22,
+      -0.25,
+      0.0
+    ],
+    "status": 4,
+    "estimate_xy_m": [
+      3.1623807108230344,
+      -0.27163561826888216
+    ],
+    "estimate_error_m": 0.061547400133032386,
+    "estimate_yaw_error_deg": 6.273833840289461,
+    "pelvis_xy_m": [
+      3.1698014153353546,
+      -0.27171894021161314
+    ],
+    "pelvis_error_m": 0.05469561468938084,
+    "settled_pelvis_xy_m": [
+      3.1706591259941974,
+      -0.26516960274222323
+    ],
+    "settled_pelvis_error_m": 0.05162013846371754
+  },
+  "base_error": {
+    "samples": 294,
+    "xy_rmse_m": 0.004134823028797652,
+    "xy_p95_m": 0.006400136924357517,
+    "xy_max_m": 0.01118859282070259,
+    "last_xy_m": 0.0008833569331010067,
+    "yaw_rmse_deg": 0.032777280896149875,
+    "yaw_max_deg": 0.11545524863534315
+  },
+  "verified_replay": {
+    "steps": 7340,
+    "frames": 1835,
+    "api_counts": {
+      "7001": 1736,
+      "7105": 1737
+    },
+    "rpc_velocity_pairs": 1735,
+    "physics_hz": 200,
+    "sdk_update_hz": 50,
+    "max_error_time_qpos_qvel": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "network_syscalls": 0,
+    "fallen": false,
+    "unexpected_contact": []
+  }
+}

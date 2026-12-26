@@ -10,6 +10,7 @@ import mujoco as mj
 import numpy as np
 import yaml
 from avoidance import cart
+from pedestrians import people
 from scipy.spatial.transform import Rotation as R
 
 
@@ -47,6 +48,12 @@ class Sensors:
         self.model = mj.MjModel.from_xml_path(str(scene))
         self.data = mj.MjData(self.model)
         self.cart_id = cart.body_id(self.model)
+        groups = people.body_groups(self.model)
+        self.people_labels = None
+        if groups:
+            self.people_labels = np.array(
+                [groups.get(int(i), -1) for i in self.model.geom_bodyid]
+            )
         self.hits = []
         self.folder = folder
         self.rng = np.random.default_rng(721)
@@ -87,6 +94,9 @@ class Sensors:
             [start + 0.095, *imu[-2], *rot[-2].as_quat(), *frames[-2, :3]]
         )
         hits = 0
+        if self.people_labels is not None:
+            hits = np.zeros(len(people.NAMES), dtype=int)
+            people.place(self.data, start, trigger)
         if self.cart_id is not None:
             cart.place(self.data, start, trigger)
         mj.mj_forward(self.model, self.data)
@@ -100,6 +110,9 @@ class Sensors:
             ):
                 cart.place(self.data, start + j * dt, trigger)
                 mj.mj_forward(self.model, self.data)
+            if self.people_labels is not None and j and trigger is not None:
+                people.place(self.data, start + j * dt, trigger)
+                mj.mj_fwdPosition(self.model, self.data)
             rays = R.from_euler("z", self.rng.uniform(0, 2 * np.pi)).apply(self.beams)
             dist, ids = self.cast(
                 self.model, self.data, lens[j + 1], rot[j + 1].apply(rays), cutoff=8.0
@@ -109,6 +122,9 @@ class Sensors:
                 hits += int(
                     np.count_nonzero(self.model.geom_bodyid[ids[ok]] == self.cart_id)
                 )
+            if self.people_labels is not None:
+                labels = self.people_labels[ids[ok]]
+                hits += np.bincount(labels[labels >= 0], minlength=len(hits))
             ranges = dist[ok] + self.rng.normal(0.0, 0.006, ok.sum())
             chunks.append(
                 np.column_stack((rays[ok] * ranges[:, None], np.full(len(ranges), j)))
@@ -116,6 +132,8 @@ class Sensors:
         # Geometry labels are only retained as counts for the offline audit.
         if self.cart_id is not None:
             self.hits.append(dict(t=start, hits=hits))
+        if self.people_labels is not None:
+            self.hits.append(dict(t=start, hits=hits.tolist()))
         points = np.vstack(chunks).astype("f4")
         np.savez(
             self.folder / f"{index:04d}.npz",
@@ -127,7 +145,8 @@ class Sensors:
 
     def finish(self):
         if self.hits:
-            (self.folder.parent / "cart_hits.json").write_text(json.dumps(self.hits))
+            name = "cart_hits.json" if self.cart_id is not None else "people_hits.json"
+            (self.folder.parent / name).write_text(json.dumps(self.hits))
         np.save(self.folder.parent / "evaluation_only.npy", np.array(self.truth))
 
 
@@ -156,14 +175,18 @@ def serve(folder, scene):
         (folder / "response.fifo").open() as rx,
     ):
         trigger = None
+        failed = False
 
         def step(request):
-            nonlocal trigger
+            nonlocal trigger, failed
             print(json.dumps(request), file=tx, flush=True)
             state = json.loads(rx.readline())
             if state.get("fallen", True) or state.get("unexpected_contact", True):
-                raise RuntimeError("Failed physical step or unexpected contact")
-            trigger = state.get("cart_trigger")
+                failed = True
+                raise RuntimeError(
+                    f"Failed physical step at {state.get('t')}: {state.get('unexpected_contact')}"
+                )
+            trigger = state.get("motion_trigger")
             return np.array(state["frames"])
 
         sample = step(dict(cmd=[0.0, 0.0, 0.0], steps=1000))
@@ -181,7 +204,8 @@ def serve(folder, scene):
                     sim.scan(i, frames, trigger)
                     print(i, file=ack, flush=True)
             finally:
-                step(dict(stop=True, steps=400))
+                if not failed:
+                    step(dict(stop=True, steps=400))
                 sim.finish()
 
 

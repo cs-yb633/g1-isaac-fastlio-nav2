@@ -175,6 +175,16 @@ class Mission:
         self.cmd_at = -10.0
         self.t = 0.0
         self.count = 0
+        self.raw_cmd = self.smoothed = ZERO
+
+        def observe(field):
+            def callback(msg):
+                setattr(self, field, [msg.linear.x, msg.linear.y, msg.angular.z])
+
+            return callback
+
+        n.create_subscription(Twist, "/cmd_vel_nav", observe("raw_cmd"), 10)
+        n.create_subscription(Twist, "/cmd_vel_smoothed", observe("smoothed"), 10)
 
         def receive(msg):
             self.cmd = [msg.linear.x, msg.linear.y, msg.angular.z]
@@ -276,6 +286,9 @@ def main(root, goals=GOALS):
                     goal=task.goal,
                     plan=task.plan,
                     scan_xy=tracker.scan_xy,
+                    raw_cmd=task.raw_cmd,
+                    smoothed=task.smoothed,
+                    final_cmd=task.velocity(),
                     icp=tracker.icp[-1],
                 )
                 print(json.dumps(row), file=log, flush=True)
