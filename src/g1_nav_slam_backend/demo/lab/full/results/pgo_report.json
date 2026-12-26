@@ -1,0 +1,41 @@
+{
+  "keyframes": 51,
+  "verified_loops": 2,
+  "accepted_loops": 2,
+  "rejected_loops": 48,
+  "rejection_reasons": {
+    "rmse_exceeds_limit": 48
+  },
+  "iterations": 3,
+  "converged": true,
+  "before": {
+    "translation_rmse_m": 0.01325346763890564,
+    "yaw_rmse_rad": 0.003425835726594328
+  },
+  "after": {
+    "translation_rmse_m": 0.0063617074935124075,
+    "yaw_rmse_rad": 0.0032483208832780673
+  },
+  "config": {
+    "min_keyframe_gap": 32,
+    "top_k": 3,
+    "max_range": 8.0,
+    "min_z": -2.0,
+    "max_z": 4.0,
+    "min_score": 0.5,
+    "max_correspondence_dist": 0.6,
+    "max_rmse_m": 0.12,
+    "min_inlier_ratio": 0.6,
+    "min_eigenvalue": 5.0,
+    "max_condition_number": 35.0,
+    "max_loop_translation_m": 3.0,
+    "max_loop_yaw_rad": 0.6108652381980153,
+    "odom_xy_sigma_m": 0.04,
+    "odom_yaw_sigma_rad": 0.0002,
+    "loop_xy_sigma_m": 0.04,
+    "loop_yaw_sigma_rad": 0.005,
+    "kernel": "huber",
+    "voxel_size": 0.05
+  },
+  "map_points": 65081
+}

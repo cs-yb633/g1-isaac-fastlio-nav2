@@ -1,0 +1,12 @@
+ros-humble-navigation2
+ros-humble-nav2-bringup
+ros-humble-nav2-mppi-controller
+ros-humble-nav2-collision-monitor
+ros-humble-nav2-velocity-smoother
+ros-humble-nav2-regulated-pure-pursuit-controller
+ros-humble-nav2-navfn-planner
+ros-humble-spatio-temporal-voxel-layer
+ros-humble-pointcloud-to-laserscan
+ros-humble-tf2-ros-py
+ros-humble-tf2-tools
+ros-humble-foxglove-bridge

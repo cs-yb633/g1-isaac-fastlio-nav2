@@ -1,0 +1,19 @@
+{
+  "steps": 14540,
+  "frames": 3635,
+  "api_counts": {
+    "7001": 3536,
+    "7105": 3537
+  },
+  "rpc_velocity_pairs": 3535,
+  "physics_hz": 200,
+  "sdk_update_hz": 50,
+  "max_error_time_qpos_qvel": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "network_syscalls": 0,
+  "fallen": false,
+  "unexpected_contact": []
+}

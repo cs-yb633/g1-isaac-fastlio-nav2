@@ -1,0 +1,7 @@
+nav_image/artifacts/
+lio/dist/
+lio/src/
+lio/install/
+lio/build/
+lio/log/
+lio/*.log

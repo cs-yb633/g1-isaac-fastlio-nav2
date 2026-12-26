@@ -123,11 +123,12 @@ class LocalBackend(UnitreeLocoBackend):
 
         # ClientBase normally constructs a DDS ClientStub in its constructor.
         with patch.object(client_base, "ClientStub", stub):
-            self._client = loco.LocoClient()
-            self._client.SetTimeout(timeout_sec)
-            self._client.Init()
-        if self._client._ClientBase__stub is not self.transport:
-            raise RuntimeError("In-process stub was not bound")
+            self._client, self._reader = loco.LocoClient(), loco.LocoClient()
+            for client in (self._client, self._reader):
+                client.SetTimeout(timeout_sec)
+                client.Init()
+                if client._ClientBase__stub is not self.transport:
+                    raise RuntimeError("In-process stub was not bound")
 
 
 class CommandLoop:

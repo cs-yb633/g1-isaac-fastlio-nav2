@@ -1,0 +1,17 @@
+{
+  "level_rpy": [
+    3.135247623813751,
+    0.11334657806092253,
+    0.0
+  ],
+  "input_scans": 431,
+  "imu_samples": 8620,
+  "returns": 2563219,
+  "fastlio_outputs": 428,
+  "invalid_pairs": 0,
+  "dropped_pairs": 0,
+  "loops": 2,
+  "keyframes": 51,
+  "map_points": 65081,
+  "first_loop_s": 45.394999
+}

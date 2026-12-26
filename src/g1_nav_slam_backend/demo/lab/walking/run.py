@@ -16,6 +16,7 @@ import torch
 from scipy.spatial.transform import Rotation
 from sdk_adapter import LIMITS, PIN, TTL, CommandLoop
 
+ort.disable_telemetry_events()
 torch.set_num_threads(1)
 D = Path(os.environ["WBC_ROOT"]) / "upstream/decoupled_wbc/sim2mujoco"
 G = D / "resources/robots/g1"
@@ -50,6 +51,7 @@ class Sim(demo.GearWbcController):
 
 
 # Clockwise racetrack. The initial position is the surveyed lane origin.
+SETTLE = float(os.environ.get("G1_SETTLE_SEC", "1.8"))
 X, Y = 5.7341, 1.9369642
 R = 1.24
 L = 2.20
@@ -96,7 +98,7 @@ class Driver:
         x0, y0, psi = poses[idx]
         err = np.dot(pos - [x0, y0], [-np.sin(psi), np.cos(psi)])
         remain = total - self.s
-        if t < 1.8:
+        if t < SETTLE:
             return np.zeros(3)
         if self.stopped is None and remain < 0.065:
             self.stopped = t
@@ -198,7 +200,7 @@ sim.run()
 t, q, v, cmd, contact, progress = [np.array(x) for x in zip(*rec.rows)]
 angles = Rotation.from_quat(q[:, [4, 5, 6, 3]]).as_euler("xyz")
 yaw = np.unwrap(angles[:, 2])
-i0 = np.argmin(np.abs(t - 1.8))
+i0 = np.argmin(np.abs(t - SETTLE))
 result = dict(
     physics="MuJoCo " + mj.__version__,
     model="lab_full 1.2.0 + G1 29DoF",

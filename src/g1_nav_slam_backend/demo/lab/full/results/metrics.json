@@ -1,0 +1,221 @@
+{
+  "method": "XY ATE in the first IMU frame leveled to gravity. No trajectory alignment.",
+  "survey": {
+    "reference": {
+      "first_time_s": 5.095,
+      "origin_world_m": [
+        5.702784045246828,
+        1.9146974256283473,
+        1.2619625317501795
+      ],
+      "initial_yaw_rad": -0.004834632284608453,
+      "duration_s": 43.0,
+      "scans": 431
+    },
+    "imu_distance_m": 13.870668696651872,
+    "pelvis_distance_m": 13.117868687877223,
+    "max_time_difference_us": 1.00000000458067,
+    "fastlio": {
+      "samples": 428,
+      "xy_rmse_m": 0.006444860636661988,
+      "xy_p95_m": 0.009291656974517908,
+      "xy_max_m": 0.011270857334391838,
+      "last_xy_m": 0.009079444292459491,
+      "yaw_rmse_deg": 0.028192696422595892,
+      "yaw_max_deg": 0.0782363984997157
+    },
+    "fastlio_keyframes": {
+      "samples": 51,
+      "xy_rmse_m": 0.006447024605627688,
+      "xy_p95_m": 0.009205211896700642,
+      "xy_max_m": 0.010237059452815847,
+      "last_xy_m": 0.010237059452815847,
+      "yaw_rmse_deg": 0.029272048110124124,
+      "yaw_max_deg": 0.05166602940880219
+    },
+    "pgo_keyframes": {
+      "samples": 51,
+      "xy_rmse_m": 0.005108910213687157,
+      "xy_p95_m": 0.00783694378305616,
+      "xy_max_m": 0.008740475987548013,
+      "last_xy_m": 0.004918073423605153,
+      "yaw_rmse_deg": 0.0229167140649753,
+      "yaw_max_deg": 0.04795402841401155
+    },
+    "first_keyframe_s": 5.394999,
+    "last_keyframe_s": 46.194999,
+    "accepted_loops": 2,
+    "export": {
+      "points": 65081,
+      "max_centroid_discrepancy_m": 4.928146196358624e-07,
+      "keyframe_points": 218233,
+      "grid_width": 301,
+      "grid_height": 294,
+      "resolution_m": 0.05,
+      "free_cells": 40112,
+      "occupied_cells": 3107,
+      "unknown_cells": 45275,
+      "viewpoints": 51
+    },
+    "keyframe_xy_rmse_reduction_pct": 20.755534123019704
+  },
+  "nav": {
+    "reference": {
+      "first_time_s": 5.095,
+      "origin_world_m": [
+        5.702784045246828,
+        1.9146974256283473,
+        1.2619625317501795
+      ],
+      "initial_yaw_rad": -0.004834632284608453,
+      "duration_s": 65.60000000000001,
+      "scans": 657
+    },
+    "base": {
+      "samples": 654,
+      "xy_rmse_m": 0.004155074095576841,
+      "xy_p95_m": 0.0059321435028994365,
+      "xy_max_m": 0.007139721138122863,
+      "last_xy_m": 0.003369869895073512,
+      "yaw_rmse_deg": 0.03181008512067798,
+      "yaw_max_deg": 0.08291813209647012
+    },
+    "goals": [
+      {
+        "time_s": 20.794999,
+        "goal": [
+          2.45,
+          -0.44,
+          -0.45
+        ],
+        "status": 4,
+        "estimate_xy_m": [
+          2.375226668041684,
+          -0.4454092388155077
+        ],
+        "estimate_error_m": 0.07496873372754652,
+        "estimate_yaw_error_deg": 9.297881262135624,
+        "pelvis_xy_m": [
+          2.380954063083922,
+          -0.44244755975333466
+        ],
+        "pelvis_error_m": 0.0690893041893257
+      },
+      {
+        "time_s": 38.794999,
+        "goal": [
+          1.05,
+          -2.38,
+          -2.35
+        ],
+        "status": 4,
+        "estimate_xy_m": [
+          1.0471963492909724,
+          -2.3157188920136105
+        ],
+        "estimate_error_m": 0.06434222020769946,
+        "estimate_yaw_error_deg": 4.551582982367485,
+        "pelvis_xy_m": [
+          1.0392209224502615,
+          -2.318672168824032
+        ],
+        "pelvis_error_m": 0.06226790015386182
+      },
+      {
+        "time_s": 53.594999,
+        "goal": [
+          -0.7,
+          -1.2,
+          2.65
+        ],
+        "status": 4,
+        "estimate_xy_m": [
+          -0.6298807177704244,
+          -1.191107839780488
+        ],
+        "estimate_error_m": 0.07068086200493269,
+        "estimate_yaw_error_deg": 2.6843178510852965,
+        "pelvis_xy_m": [
+          -0.6391612975388214,
+          -1.1847731013485614
+        ],
+        "pelvis_error_m": 0.06271527851888238
+      },
+      {
+        "time_s": 69.594999,
+        "goal": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "status": 4,
+        "estimate_xy_m": [
+          0.02274752327965324,
+          -0.0738022751394592
+        ],
+        "estimate_error_m": 0.07722839912311276,
+        "estimate_yaw_error_deg": 0.9623639872683268,
+        "pelvis_xy_m": [
+          0.03143115595812573,
+          -0.07426310260870023
+        ],
+        "pelvis_error_m": 0.08064072156134493
+      }
+    ],
+    "plan_frames": 42,
+    "icp_updates": 218,
+    "icp_accepted": 218,
+    "received_plans": 42,
+    "cmd_vel_messages": 938,
+    "max_abs_cmd": [
+      0.3,
+      0.0,
+      0.5
+    ],
+    "max_time_difference_us": 1.0000000116860974,
+    "initial_base_xy_m": [
+      -0.04166388111464421,
+      0.020014735662451752
+    ],
+    "initial_pelvis_xy_m": [
+      -0.03502466722696463,
+      0.0204022985890832
+    ],
+    "initial_estimate_xy_m": [
+      -0.04151066811520812,
+      0.01589878320673676
+    ],
+    "mean_estimate_minus_base_xy_m": [
+      0.0012944742307463082,
+      -0.0035237764905981877
+    ],
+    "initial_imu_to_base_xy_m": 0.046221949690304326,
+    "max_base_to_pelvis_xy_m": 0.009367673996895393,
+    "peak_pelvis_goal_error_m": 0.08064072156134493,
+    "pelvis_distance_m": 10.91191963115024,
+    "last_pelvis_xy_m": [
+      0.03192690579107486,
+      -0.08627233161725321
+    ],
+    "last_pelvis_goal_error_m": 0.0919904479610219,
+    "verified_replay": {
+      "steps": 14540,
+      "frames": 3635,
+      "api_counts": {
+        "7001": 3536,
+        "7105": 3537
+      },
+      "rpc_velocity_pairs": 3535,
+      "physics_hz": 200,
+      "sdk_update_hz": 50,
+      "max_error_time_qpos_qvel": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "network_syscalls": 0,
+      "fallen": false,
+      "unexpected_contact": []
+    }
+  }
+}
