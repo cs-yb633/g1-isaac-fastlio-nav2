@@ -1,0 +1,317 @@
+{
+  "configById": {
+    "3D!navigation": {
+      "foxglovePanelTitle": "G1 · 3D 导航",
+      "followTf": "map",
+      "fixedFrame": "map",
+      "followMode": "follow-pose",
+      "cameraState": {
+        "perspective": true,
+        "distance": 14,
+        "phi": 42,
+        "thetaOffset": 32,
+        "target": [
+          0,
+          0,
+          0
+        ],
+        "targetOffset": [
+          0,
+          0,
+          0
+        ],
+        "targetOrientation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "fovy": 45,
+        "near": 0.05,
+        "far": 500
+      },
+      "scene": {
+        "backgroundColor": "#0F1927",
+        "transforms": {
+          "visible": true,
+          "editable": false,
+          "showLabel": true,
+          "axisSize": 0.25,
+          "labelSize": 0.14
+        }
+      },
+      "transforms": {
+        "frame:map": {
+          "visible": true
+        },
+        "frame:odom": {
+          "visible": true
+        },
+        "frame:base_footprint": {
+          "visible": true
+        },
+        "frame:robot_center": {
+          "visible": true
+        },
+        "frame:livox_frame": {
+          "visible": true
+        }
+      },
+      "topics": {
+        "/tf": {
+          "visible": true
+        },
+        "/tf_static": {
+          "visible": true
+        },
+        "/map": {
+          "visible": true,
+          "colorMode": "custom",
+          "minColor": "#526A82",
+          "maxColor": "#D0E6FA",
+          "unknownColor": "#00000000",
+          "alpha": 0.55,
+          "drawBehind": true
+        },
+        "/local_costmap/costmap": {
+          "visible": true,
+          "colorMode": "costmap",
+          "alpha": 0.55,
+          "drawBehind": false
+        },
+        "/g1/map_cloud": {
+          "visible": true,
+          "pointSize": 2,
+          "colorMode": "gradient",
+          "colorField": "z",
+          "gradient": [
+            "#4C94D8",
+            "#93E4F3"
+          ],
+          "explicitAlpha": 0.7,
+          "decayTime": 0
+        },
+        "/g1/obstacle_cloud": {
+          "visible": true,
+          "pointSize": 5,
+          "colorMode": "flat",
+          "flatColor": "#FFA44A",
+          "decayTime": 0
+        },
+        "/plan": {
+          "visible": true,
+          "type": "line",
+          "lineWidth": 0.065,
+          "gradient": [
+            "#34F6A2",
+            "#ADFF80"
+          ]
+        },
+        "/trajectories": {
+          "visible": true
+        },
+        "/g1/collision_stop_polygon": {
+          "visible": true,
+          "color": "#FF4355",
+          "lineWidth": 0.045
+        },
+        "/goal_pose": {
+          "visible": true,
+          "type": "arrow",
+          "color": "#9FFF7D"
+        },
+        "/initialpose": {
+          "visible": true,
+          "type": "arrow",
+          "color": "#C3ACFF"
+        }
+      },
+      "layers": {},
+      "publish": {
+        "type": "pose_estimate",
+        "poseEstimateTopic": "/initialpose",
+        "poseTopic": "/goal_pose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      }
+    },
+    "Plot!velocity": {
+      "foxglovePanelTitle": "速度 · 指令与里程计",
+      "xAxisVal": "timestamp",
+      "timeWindowMode": "sliding",
+      "followingViewWidth": 20,
+      "playbackBarPosition": "right",
+      "showXAxisLabels": true,
+      "showYAxisLabels": true,
+      "showLegend": true,
+      "showPlotValuesInLegend": true,
+      "legendDisplay": "left",
+      "sidebarDimension": 205,
+      "paths": [
+        {
+          "value": "/cmd_vel.linear.x",
+          "label": "指令 vx (m/s)",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "showLine": true,
+          "lineStyle": "dashed",
+          "color": "#85D9FF"
+        },
+        {
+          "value": "/odom.twist.twist.linear.x",
+          "label": "实测 vx (m/s)",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "showLine": true,
+          "lineStyle": "solid",
+          "color": "#209BF2"
+        },
+        {
+          "value": "/cmd_vel.linear.y",
+          "label": "指令 vy (m/s)",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "showLine": true,
+          "lineStyle": "dashed",
+          "color": "#8DF2C4"
+        },
+        {
+          "value": "/odom.twist.twist.linear.y",
+          "label": "实测 vy (m/s)",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "showLine": true,
+          "lineStyle": "solid",
+          "color": "#18B88D"
+        },
+        {
+          "value": "/cmd_vel.angular.z",
+          "label": "指令 wz (rad/s)",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "showLine": true,
+          "lineStyle": "dashed",
+          "color": "#FFD289"
+        },
+        {
+          "value": "/odom.twist.twist.angular.z",
+          "label": "实测 wz (rad/s)",
+          "enabled": true,
+          "timestampMethod": "receiveTime",
+          "showLine": true,
+          "lineStyle": "solid",
+          "color": "#F28535"
+        }
+      ]
+    },
+    "Publish!stop": {
+      "foxglovePanelTitle": "软件急停",
+      "topicName": "/g1/e_stop",
+      "datatype": "std_msgs/msg/Bool",
+      "advancedView": false,
+      "buttonText": "软急停  STOP",
+      "buttonColor": "#C52239",
+      "buttonTooltip": "发送急停请求。请核对执行器回报，紧急情况使用硬件急停。",
+      "value": "{\"data\": true}"
+    },
+    "Publish!clear": {
+      "foxglovePanelTitle": "解除前确认现场安全",
+      "topicName": "/g1/e_stop",
+      "datatype": "std_msgs/msg/Bool",
+      "advancedView": false,
+      "buttonText": "解除软急停",
+      "buttonColor": "#526077",
+      "buttonTooltip": "解除后，执行器可再次接受新速度指令。先确认现场安全、导航任务已取消。",
+      "value": "{\"data\": false}"
+    },
+    "RawMessages!motion": {
+      "foxglovePanelTitle": "运动状态 · 执行器",
+      "topicPath": "/g1/motion_status",
+      "diffEnabled": false,
+      "defaultExpanded": true,
+      "fontSize": 14
+    },
+    "RawMessages!localization": {
+      "foxglovePanelTitle": "定位状态 · ICP",
+      "topicPath": "/g1/localization_status",
+      "diffEnabled": false,
+      "defaultExpanded": true,
+      "fontSize": 14
+    },
+    "Indicator!tracking": {
+      "foxglovePanelTitle": "定位回报",
+      "path": "/g1/localization_status.data.contains('\"state\": \"TRACKING\"')",
+      "style": "background",
+      "fontSize": 16,
+      "fallbackColor": "#475569",
+      "fallbackLabel": "请核对定位",
+      "rules": [
+        {
+          "operator": "=",
+          "rawValue": "true",
+          "color": "#0F766E",
+          "label": "跟踪中"
+        }
+      ]
+    },
+    "Indicator!stop": {
+      "foxglovePanelTitle": "执行器回报",
+      "path": "/g1/motion_status.data.contains('\"e_stop\": true')",
+      "style": "background",
+      "fontSize": 16,
+      "fallbackColor": "#475569",
+      "fallbackLabel": "未确认急停",
+      "rules": [
+        {
+          "operator": "=",
+          "rawValue": "true",
+          "color": "#BE243D",
+          "label": "软急停已锁定"
+        }
+      ]
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "linkedGlobalVariables": [],
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "direction": "row",
+    "splitPercentage": 68,
+    "first": {
+      "direction": "column",
+      "splitPercentage": 68,
+      "first": "3D!navigation",
+      "second": "Plot!velocity"
+    },
+    "second": {
+      "direction": "column",
+      "splitPercentage": 18,
+      "first": "Publish!stop",
+      "second": {
+        "direction": "column",
+        "splitPercentage": 16,
+        "first": {
+          "direction": "row",
+          "splitPercentage": 50,
+          "first": "Indicator!tracking",
+          "second": "Indicator!stop"
+        },
+        "second": {
+          "direction": "column",
+          "splitPercentage": 81,
+          "first": {
+            "direction": "column",
+            "splitPercentage": 43,
+            "first": "RawMessages!motion",
+            "second": "RawMessages!localization"
+          },
+          "second": "Publish!clear"
+        }
+      }
+    }
+  }
+}

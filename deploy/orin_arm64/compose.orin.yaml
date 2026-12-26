@@ -1,0 +1,66 @@
+name: g1-nav-orin
+x-runtime: &runtime
+  image: g1-nav:orin-humble
+  platform: linux/arm64
+  network_mode: host
+  ipc: host
+  init: true
+  stop_signal: SIGINT
+  stop_grace_period: 30s
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment:
+    G1_NETWORK_INTERFACE: ${G1_NETWORK_INTERFACE:-lo}
+    G1_DDS_PEER: ${G1_DDS_PEER:-}
+    ROS_DOMAIN_ID: "${ROS_DOMAIN_ID:-85}"
+    RMW_IMPLEMENTATION: rmw_cyclonedds_cpp
+    CYCLONEDDS_URI: file:///workspace/deploy/orin_arm64/cyclonedds_orin.xml
+    OPENBLAS_NUM_THREADS: "1"
+    OMP_NUM_THREADS: "2"
+    PYTHONDONTWRITEBYTECODE: "1"
+  logging:
+    driver: local
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  navigation:
+    <<: *runtime
+    build:
+      context: ../..
+      dockerfile: deploy/orin_arm64/Dockerfile.arm64
+      args:
+        LOCAL_UID: "${LOCAL_UID:-1000}"
+        LOCAL_GID: "${LOCAL_GID:-1000}"
+    cpu_shares: ${NAV_CPU_SHARES:-1024}
+    mem_reservation: ${NAV_MEM_RESERVATION:-6g}
+    volumes:
+      - ..:/workspace/deploy:ro
+      - ../../maps:/workspace/maps:ro
+      - ../../waypoints:/workspace/waypoints:rw
+      - ../../recordings:/workspace/recordings:rw
+    command:
+      - /workspace/deploy/orin_arm64/dds_env.sh
+      - ros2
+      - launch
+      - g1_nav_bringup
+      - navigation_3d.launch.py
+      - map:=/workspace/maps/${MAP_NAME:-default}/map.yaml
+      - pcd_map:=/workspace/maps/${MAP_NAME:-default}/map_3d.pcd
+      - extrinsic_profile:=${EXTRINSIC_PROFILE:-g1_29dof_rev_1_0_inverted}
+      - network_interface:=${G1_NETWORK_INTERFACE:-lo}
+      - odom_source:=fast_lio
+      - use_rviz:=false
+      - use_collision_monitor:=true
+      - enable_executor:=true
+      - dry_run:=true
+      - enable_motion:=false
+
+  foxglove:
+    <<: *runtime
+    cpu_shares: ${BRIDGE_CPU_SHARES:-256}
+    mem_reservation: ${BRIDGE_MEM_RESERVATION:-512m}
+    volumes:
+      - ..:/workspace/deploy:ro
+    command: ["/workspace/deploy/foxglove/launch_foxglove_bridge.sh"]

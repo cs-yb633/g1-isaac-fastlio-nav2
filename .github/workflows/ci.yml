@@ -1,0 +1,82 @@
+name: G1 navigation CI
+
+"on":
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  humble:
+    runs-on: ubuntu-24.04
+    container: ros:humble-ros-base-jammy
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      ROS_DOMAIN_ID: "84"
+      ROS_LOCALHOST_ONLY: "1"
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check shell syntax
+        run: |
+          for script in scripts/*.sh docker/*.sh; do
+            bash -n "$script"
+          done
+
+      - name: Install build and test dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential cmake python3-colcon-common-extensions \
+            python3-numpy python3-pytest python3-scipy python3-yaml \
+            ros-humble-ament-cmake-pytest ros-humble-launch-ros \
+            ros-humble-nav2-msgs ros-humble-tf2-ros-py
+
+      - name: Build workspace
+        run: |
+          source /opt/ros/humble/setup.bash
+          colcon build --symlink-install
+
+      - name: Check YAML, RViz and launch contexts
+        run: |
+          source install/setup.bash
+          python3 -m pytest -q src/g1_nav_bringup/test/test_bringup_configs.py
+
+      - name: Run all package tests
+        run: |
+          source install/setup.bash
+          status=0
+          colcon test --return-code-on-test-failure --event-handlers console_direct+ || status=$?
+          colcon test-result --verbose
+          exit "$status"
+
+      - name: Test benchmark metrics and scenarios
+        run: |
+          source install/setup.bash
+          python3 -m pytest -v tools/benchmark/test_benchmark.py
+
+      - name: Enforce offline regression thresholds
+        id: benchmark
+        run: |
+          source install/setup.bash
+          python3 tools/benchmark/run_benchmark.py --mode offline --out-dir benchmark_results
+          test -s benchmark_results/benchmark_report.json
+          test -s benchmark_results/benchmark_report.md
+
+      - name: Upload reports even on threshold failure
+        if: always() && steps.benchmark.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: g1-offline-benchmark
+          path: |
+            benchmark_results/benchmark_report.json
+            benchmark_results/benchmark_report.md
+          if-no-files-found: error

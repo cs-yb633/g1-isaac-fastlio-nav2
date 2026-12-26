@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CycloneDDS xmlns="https://cdds.io/config">
+  <Domain Id="any">
+    <General>
+      <!-- dds_env.sh accepts loopback or one verified Ethernet interface only. -->
+      <Interfaces>
+        <NetworkInterface name="${G1_NETWORK_INTERFACE:-lo}" multicast="false" presence_required="true"/>
+      </Interfaces>
+      <AllowMulticast>false</AllowMulticast>
+      <DontRoute>true</DontRoute>
+    </General>
+    <Discovery>
+      <ParticipantIndex>auto</ParticipantIndex>
+      <MaxAutoParticipantIndex>48</MaxAutoParticipantIndex>
+      <Peers>
+        <Peer Address="${G1_DDS_LOCAL:-127.0.0.1}"/>
+        <Peer Address="${G1_DDS_PEER:-127.0.0.1}"/>
+      </Peers>
+    </Discovery>
+    <!-- Enable only with a matching iceoryx RouDi and memory pool configuration. -->
+    <SharedMemory>
+      <Enable>false</Enable>
+    </SharedMemory>
+  </Domain>
+</CycloneDDS>
