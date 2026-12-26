@@ -107,7 +107,7 @@ ros2 run g1_nav_control g1_waypoint_nav patrol desk_a lab_bench dock --wait-sec 
 
 - 默认 `dry_run=true, enable_motion=false`，必须显式传 `--live` 才向 Unitree SDK 发速；
 - Nav2 `Collision Monitor` 监控前方 0.45 m 停障区与 0.85 m 减速区；
-- `g1_cmd_vel_executor` 内置死区过滤、非对称加减速平滑、FSM 缓存校验（500/801）、看门狗超时停机与退出自动停机；
+- `g1_cmd_vel_executor` 内置死区过滤、非对称加减速平滑、[独立只读 FSM 采样与时效校验](MISSION_SUPERVISOR.md)（500/801）、看门狗超时停机与退出自动停机；
 - 任意时刻在任意终端执行软急停：
 
 ```bash

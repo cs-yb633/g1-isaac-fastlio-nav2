@@ -135,3 +135,55 @@ def test_localization_loss_timeout_and_no_command_replay():
     finally:
         node.destroy_node()
         rclpy.shutdown()
+
+
+def test_read_only_status_polls_while_idle_and_stopped_and_invalidates_at_clear(monkeypatch):
+    import json
+    from time import monotonic, sleep
+    from unittest.mock import Mock
+
+    from g1_nav_control.loco_command_sink import LocoCommandSink
+
+    backend = Mock()
+    backend.get_fsm_id.return_value = 500
+    monkeypatch.setattr(
+        "g1_nav_control.g1_cmd_vel_executor.LocoCommandSink",
+        lambda **kw: LocoCommandSink(backend_factory=lambda: backend, **kw),
+    )
+    rclpy.init(args=["--ros-args", "-p", "dry_run:=false", "-p", "enable_motion:=false"])
+    node = G1CmdVelExecutor()
+    node._status_pub = Mock()
+
+    def wait_status(condition):
+        deadline = monotonic() + 2.
+        while monotonic() < deadline:
+            node._publish_status()
+            status = json.loads(node._status_pub.publish.call_args.args[0].data)
+            if condition(status):
+                return status
+            sleep(0.01)
+        raise AssertionError(status)
+
+    try:
+        first = wait_status(lambda s: s["fsm_valid"])
+        idle = wait_status(lambda s: s["fsm_stamp_ns"] > first["fsm_stamp_ns"])
+        assert idle["fsm_id"] == 500
+        node._on_e_stop(Bool(data=True))
+        backend.get_fsm_id.return_value = 0
+        stopped = wait_status(lambda s: s["e_stop"] and s["fsm_id"] == 0)
+        assert stopped["fsm_valid"] and stopped["fsm_stamp_ns"] > idle["fsm_stamp_ns"]
+        backend.get_fsm_id.side_effect = TimeoutError("fake SDK timeout")
+        node._on_e_stop(Bool(data=False))
+        failed = wait_status(lambda s: not s["e_stop"])
+        assert not failed["fsm_valid"] and failed["fsm_id"] is None
+        attempts = backend.get_fsm_id.call_count
+        wait_status(lambda s: backend.get_fsm_id.call_count > attempts and not s["fsm_valid"])
+        backend.get_fsm_id.return_value = 801
+        backend.get_fsm_id.side_effect = None
+        ready = wait_status(lambda s: s["fsm_valid"])
+        assert ready["fsm_id"] == 801 and ready["fsm_stamp_ns"] > stopped["fsm_stamp_ns"]
+        backend.set_velocity.assert_not_called()
+        backend.stop_move.assert_not_called()
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()

@@ -29,6 +29,7 @@ class RobotAndNav2(Node):
     def __init__(self):
         super().__init__("mock_robot_and_nav2")
         self.fault = None
+        self.cached_stamp = None
         self.reject_first = False
         self.delay_terminal = False
         self.requests = []
@@ -74,7 +75,7 @@ class RobotAndNav2(Node):
             ))))
         self.motion.publish(String(data=json.dumps(dict(
             e_stop=self.fault == "motion_estop", fsm_id=0 if self.fault == "fsm" else 500,
-            last_result="sent",
+            last_result="sent", fsm_valid=True, fsm_stamp_ns=self.cached_stamp or now.nanoseconds,
         ))))
 
     def start_goal(self):
@@ -214,4 +215,19 @@ def test_ack_without_terminal_status_blocks_reset_and_escalates(robot):
     assert not robot.trigger(robot.reset).success
     robot.estop.publish(Bool(data=False))
     robot.wait(lambda: not robot.health["e_stop"] and robot.health["motion"] is not None)
+    assert robot.trigger(robot.reset).success
+
+
+def test_replayed_walking_status_after_operator_clear_cannot_reset(robot):
+    robot.estop.publish(Bool(data=True))
+    robot.wait(lambda: robot.health["state"] == "ESTOP_LATCHED"
+               and not robot.health["cancel_pending"])
+    robot.cached_stamp = robot.get_clock().now().nanoseconds
+    robot.estop.publish(Bool(data=False))
+    robot.wait(lambda: not robot.health["e_stop"] and robot.health["motion"] is not None
+               and not robot.health["motion"]["fsm_valid"])
+    assert not robot.trigger(robot.reset).success
+    assert not robot.health["allow_new_goals"]
+    robot.cached_stamp = None
+    robot.wait(lambda: robot.health["motion"]["fsm_valid"])
     assert robot.trigger(robot.reset).success

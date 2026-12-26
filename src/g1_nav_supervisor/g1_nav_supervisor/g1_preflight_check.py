@@ -17,10 +17,7 @@ def main(args=None):
     parser.add_argument("--map-yaml", type=Path, default=Path("maps/default/map.yaml"))
     parser.add_argument("--pcd", type=Path, help="default: map_3d.pcd next to --map-yaml")
     parser.add_argument("--waypoints", type=Path, default=Path("waypoints/default.yaml"))
-    parser.add_argument(
-        "--params", type=Path,
-        default=Path("src/g1_nav_bringup/config/nav2_mppi_stvl_params.yaml"),
-    )
+    parser.add_argument("--params", type=Path, help="effective Nav2 parameters including overlays")
     parser.add_argument("--duration-sec", type=float, default=4.0, help="online sampling time")
     parser.add_argument("--json-out", type=Path, help="write a new JSON file (never overwrite)")
     options = parser.parse_args(args)
@@ -31,6 +28,8 @@ def main(args=None):
     if options.offline or not options.online:
         from .preflight_checker import check_offline
 
+        if options.params is None:
+            options.params = Path("src/g1_nav_bringup/config/nav2_mppi_stvl_params.yaml")
         checks.extend(check_offline(
             options.map_yaml, options.pcd or options.map_yaml.parent / "map_3d.pcd",
             options.waypoints, options.params,
@@ -39,7 +38,7 @@ def main(args=None):
         try:
             from .online_checker import check_online
 
-            checks.extend(check_online(options.duration_sec))
+            checks.extend(check_online(options.duration_sec, options.params))
         except Exception as exc:
             # Include ROS import, discovery and runtime failures in the same report.
             checks.append({"name": "ROS 2", "ok": False, "detail": f"{type(exc).__name__}: {exc}"})

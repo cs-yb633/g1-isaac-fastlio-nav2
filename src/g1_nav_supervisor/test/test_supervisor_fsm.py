@@ -14,7 +14,7 @@ from g1_nav_supervisor.supervisor_fsm import (
 
 GOOD = Snapshot(
     localization=LocalizationStatus("TRACKING", True, 123, ""),
-    motion=MotionStatus(False, 500, "sent"),
+    motion=MotionStatus(False, 500, "sent", True, 123), fsm_age_ns=0,
     localization_age_ns=0, motion_age_ns=0, scan_age_ns=0, odom_age_ns=0,
 )
 DRIVING = replace(GOOD, goal_active=True)
@@ -31,7 +31,7 @@ def test_initialization_goal_and_idle():
         assert out.state == State.BOOTING
         assert out.fault_reasons and not out.allow_new_goals and not out.cancel_nav_goal
     assert fsm.update(1, GOOD).allow_new_goals
-    nav = fsm.update(2, replace(DRIVING, motion=MotionStatus(False, 801, "idle")))
+    nav = fsm.update(2, replace(DRIVING, motion=MotionStatus(False, 801, "idle", True, 124)))
     assert nav.state == State.NAVIGATING
     assert not nav.cancel_nav_goal and not nav.fault_reasons
     assert fsm.update(3, GOOD).state == State.READY
@@ -74,7 +74,7 @@ def test_immediate_fault_and_latched_recovery(sample, reason):
 
 
 @pytest.mark.parametrize("stop", [
-    STOP, replace(GOOD, motion=MotionStatus(True, 500, "stopped")),
+    STOP, replace(GOOD, motion=MotionStatus(True, 500, "stopped", True, 123)),
     replace(GOOD, cancel_overdue=True),
 ])
 def test_stop_has_priority_and_requires_both_clear_and_reset(stop):
@@ -85,7 +85,10 @@ def test_stop_has_priority_and_requires_both_clear_and_reset(stop):
     assert out.cancel_nav_goal and out.engage_soft_estop
     assert fsm.update(2, LOST, reset=True).state == State.ESTOP_LATCHED
     assert fsm.update(3, GOOD).operator_reset_required
-    assert fsm.update(4, GOOD, reset=True).state == State.READY
+    old = fsm.update(4, GOOD, reset=True)
+    assert old.state == State.ESTOP_LATCHED and "fsm_before_clear" in old.fault_reasons
+    recovered = replace(GOOD, motion=replace(GOOD.motion, fsm_stamp_ns=124))
+    assert fsm.update(4, recovered, reset=True).state == State.READY
     assert fsm.update(5, stop).state == State.ESTOP_LATCHED
 
 
@@ -142,7 +145,7 @@ def test_json_contracts():
     for key, value in (("stamp_ns", True), ("stamp_ns", 0), ("tf_valid", 1), ("state", "ok")):
         with pytest.raises(ValueError):
             parse_localization(json.dumps({**loc, key: value}))
-    motion = dict(e_stop=False, fsm_id=500, last_result="sent")
+    motion = dict(e_stop=False, fsm_id=500, last_result="sent", fsm_valid=True, fsm_stamp_ns=123)
     assert parse_motion(json.dumps(motion)) == GOOD.motion
     for key, value in (("e_stop", "false"), ("fsm_id", "500"), ("last_result", 0)):
         with pytest.raises(ValueError):
@@ -171,3 +174,30 @@ def test_dual_clock_heartbeat_replay_and_future_stamps():
     motion = Heartbeat()
     assert motion.observe(7, 100)
     assert motion.age(100, 900) == 93
+
+
+@pytest.mark.parametrize("bad", [
+    replace(GOOD, fsm_age_ns=None), replace(GOOD, fsm_age_ns=-1),
+    replace(GOOD, fsm_age_ns=500_000_001), replace(GOOD, fsm_after_ns=123),
+    replace(GOOD, motion=replace(GOOD.motion, fsm_valid=False)),
+    replace(GOOD, motion=MotionStatus(False, 500, "idle")),
+])
+def test_reset_requires_valid_post_clear_hardware_measurement(bad):
+    fsm = SupervisorFSM()
+    fsm.update(0, replace(STOP, motion=replace(STOP.motion, fsm_stamp_ns=100)))
+    assert not fsm.update(1, bad, reset=True).allow_new_goals
+    sample = replace(GOOD, motion=MotionStatus(False, 801, "idle", True, 126),
+                     fsm_age_ns=500_000_000, fsm_after_ns=125)
+    assert fsm.update(2, sample, reset=True).allow_new_goals
+
+
+@pytest.mark.parametrize("changes", [
+    dict(fsm_valid=False), dict(fsm_valid=1), dict(fsm_stamp_ns=True),
+    dict(fsm_stamp_ns=0), dict(fsm_stamp_ns=-1), dict(dry_run=True), dict(allowed_fsm_ids=[801]),
+])
+def test_malformed_hardware_metadata_never_confirms_walking(changes):
+    payload = dict(e_stop=False, fsm_id=500, last_result="sent", fsm_valid=True, fsm_stamp_ns=1)
+    payload.update(changes)
+    motion = parse_motion(json.dumps(payload))
+    assert not motion.fsm_valid
+    assert not SupervisorFSM().update(0, replace(GOOD, motion=motion)).allow_new_goals
