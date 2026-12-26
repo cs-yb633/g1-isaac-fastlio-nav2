@@ -9,6 +9,7 @@ from pathlib import Path
 import mujoco as mj
 import numpy as np
 import yaml
+from avoidance import cart
 from scipy.spatial.transform import Rotation as R
 
 
@@ -45,6 +46,8 @@ class Sensors:
         self.offset = np.array(lio["mapping"]["extrinsic_T"])
         self.model = mj.MjModel.from_xml_path(str(scene))
         self.data = mj.MjData(self.model)
+        self.cart_id = cart.body_id(self.model)
+        self.hits = []
         self.folder = folder
         self.rng = np.random.default_rng(721)
         self.last = [self.pose(q) for q in initial[-2:]]
@@ -64,7 +67,7 @@ class Sensors:
         r = R.from_matrix(body.xmat.copy().reshape(3, 3))
         return body.xpos.copy() + r.apply(self.arm), (r * self.mount).as_quat()
 
-    def scan(self, index, frames):
+    def scan(self, index, frames, trigger=None):
         assert len(frames) == 20
         poses = self.last + [self.pose(row) for row in frames]
         self.last = poses[-2:]
@@ -83,19 +86,36 @@ class Sensors:
         self.truth.append(
             [start + 0.095, *imu[-2], *rot[-2].as_quat(), *frames[-2, :3]]
         )
-        # The static lab acceleration structures only need a single forward update.
+        hits = 0
+        if self.cart_id is not None:
+            cart.place(self.data, start, trigger)
         mj.mj_forward(self.model, self.data)
         chunks = []
         for j in range(20):
+            if (
+                self.cart_id is not None
+                and j
+                and trigger is not None
+                and start < trigger + cart.DELAY + cart.DURATION
+            ):
+                cart.place(self.data, start + j * dt, trigger)
+                mj.mj_forward(self.model, self.data)
             rays = R.from_euler("z", self.rng.uniform(0, 2 * np.pi)).apply(self.beams)
-            dist, _ = self.cast(
+            dist, ids = self.cast(
                 self.model, self.data, lens[j + 1], rot[j + 1].apply(rays), cutoff=8.0
             )
             ok = np.isfinite(dist) & (dist > 0.45)
+            if self.cart_id is not None:
+                hits += int(
+                    np.count_nonzero(self.model.geom_bodyid[ids[ok]] == self.cart_id)
+                )
             ranges = dist[ok] + self.rng.normal(0.0, 0.006, ok.sum())
             chunks.append(
                 np.column_stack((rays[ok] * ranges[:, None], np.full(len(ranges), j)))
             )
+        # Geometry labels are only retained as counts for the offline audit.
+        if self.cart_id is not None:
+            self.hits.append(dict(t=start, hits=hits))
         points = np.vstack(chunks).astype("f4")
         np.savez(
             self.folder / f"{index:04d}.npz",
@@ -106,6 +126,8 @@ class Sensors:
         return len(points)
 
     def finish(self):
+        if self.hits:
+            (self.folder.parent / "cart_hits.json").write_text(json.dumps(self.hits))
         np.save(self.folder.parent / "evaluation_only.npy", np.array(self.truth))
 
 
@@ -133,12 +155,15 @@ def serve(folder, scene):
         (folder / "request.fifo").open("w") as tx,
         (folder / "response.fifo").open() as rx,
     ):
+        trigger = None
 
         def step(request):
+            nonlocal trigger
             print(json.dumps(request), file=tx, flush=True)
             state = json.loads(rx.readline())
             if state.get("fallen", True) or state.get("unexpected_contact", True):
                 raise RuntimeError("Failed physical step or unexpected contact")
+            trigger = state.get("cart_trigger")
             return np.array(state["frames"])
 
         sample = step(dict(cmd=[0.0, 0.0, 0.0], steps=1000))
@@ -153,7 +178,7 @@ def serve(folder, scene):
                     if cmd is None:
                         break
                     frames = step(dict(cmd=cmd, steps=20))
-                    sim.scan(i, frames)
+                    sim.scan(i, frames, trigger)
                     print(i, file=ack, flush=True)
             finally:
                 step(dict(stop=True, steps=400))

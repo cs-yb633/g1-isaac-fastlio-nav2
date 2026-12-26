@@ -12,6 +12,7 @@ import mujoco as mj
 import numpy as np
 import onnxruntime as ort
 import torch
+from avoidance import cart
 from scipy.spatial.transform import Rotation
 
 sys.path.insert(0, os.environ["WALKING_DIR"])
@@ -63,6 +64,8 @@ class Service:
         self.d = sim.data
         if self.m.opt.timestep != 0.005 or sim.config["control_decimation"] != 4:
             raise RuntimeError("Expected 200 Hz physics and 50 Hz policy")
+        self.has_cart = cart.body_id(self.m) is not None
+        self.cart_trigger = None
         self.floor = self.m.geom("ldt_ground__slab").id
         self.pelvis = self.m.body("pelvis").id
         self.feet = [
@@ -103,6 +106,7 @@ class Service:
                 qpos=self.d.qpos.tolist(),
                 qvel=self.d.qvel.tolist(),
                 frames=self.frames,
+                cart_trigger=self.cart_trigger,
                 unexpected_contact=sorted(self.unexpected),
                 fallen=self.fallen,
             )
@@ -155,6 +159,13 @@ class Service:
             if self.loop.last_result != "sent":
                 raise RuntimeError("Simulated FSM gate rejected command")
             self.sim.control_dict["loco_cmd"][:] = delivered
+        if self.has_cart:
+            if self.cart_trigger is None and self.cmd[0] > 0.01:
+                self.cart_trigger = self.sim.counter / 200.0
+                Path("cart.json").write_text(
+                    json.dumps(cart.scenario(self.cart_trigger))
+                )
+            cart.place(self.d, self.d.time, self.cart_trigger)
         return True
 
     def sync(self):

@@ -1,5 +1,6 @@
 """Drive a second MuJoCo run using the final Nav2 cmd_vel and live FAST-LIO2 estimates."""
 
+import argparse
 import json
 import math
 from pathlib import Path
@@ -16,6 +17,7 @@ from g1_nav_localization.icp_3d_logic import (
 from g1_nav_localization.pcd_io import load_pcd_xyz, voxel_downsample
 from geometry_msgs.msg import TransformStamped, Twist
 from lifecycle_msgs.srv import GetState
+from lio_stream import Frontend, guard, level, stamp
 from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import Odometry
 from nav_msgs.msg import Path as NavPath
@@ -24,8 +26,6 @@ from rosgraph_msgs.msg import Clock
 from scipy.spatial.transform import Rotation as R
 from sensor_msgs.msg import LaserScan
 from tf2_ros import TransformBroadcaster
-
-from lio_stream import Frontend, guard, level, stamp
 
 # Independent map-frame destinations. No reference route or simulator pose input.
 GOALS = [
@@ -149,12 +149,18 @@ class Tracker:
         scan.header.frame_id = "base_footprint"
         scan.header.stamp = ts
         self.scan.publish(scan)
+        ok = np.isfinite(ranges)
+        a = np.flatnonzero(ok) * scan.angle_increment + scan.angle_min
+        self.scan_xy = np.column_stack(
+            (ranges[ok] * np.cos(a), ranges[ok] * np.sin(a))
+        ).tolist()
         self.clock.publish(Clock(clock=ts))
         return pose
 
 
 class Mission:
-    def __init__(self, front):
+    def __init__(self, front, goals=GOALS):
+        self.goals = goals
         self.front = front
         n = front.node
         self.nav = ActionClient(n, NavigateToPose, "/navigate_to_pose")
@@ -207,7 +213,7 @@ class Mission:
             self.sent = self.result = None
         if (
             self.sent is None
-            and len(self.completed) < len(GOALS)
+            and len(self.completed) < len(self.goals)
             and t > self.ready_at
             and self.nav.server_is_ready()
             and self.lifecycle.service_is_ready()
@@ -216,7 +222,7 @@ class Mission:
                 self.probe = self.lifecycle.call_async(GetState.Request())
             elif self.probe.done():
                 if self.probe.result().current_state.label == "active":
-                    self.goal = GOALS[len(self.completed)]
+                    self.goal = self.goals[len(self.completed)]
                     print("goal", t, self.goal, flush=True)
                     request = NavigateToPose.Goal()
                     request.pose.header.frame_id = "map"
@@ -230,18 +236,18 @@ class Mission:
                     self.sent = self.nav.send_goal_async(request)
                     self.cmd_at = -10.0
                 self.probe = None
-        return len(self.completed) == len(GOALS) and t > self.ready_at
+        return len(self.completed) == len(self.goals) and t > self.ready_at
 
     def velocity(self):
         return self.cmd if self.sent and self.t - self.cmd_at < 0.25 else ZERO
 
 
-def main(root):
+def main(root, goals=GOALS):
     guard()
     work = root / "nav"
     rclpy.init()
     front = Frontend(work)
-    task = Mission(front)
+    task = Mission(front, goals)
     try:
         with (
             (work / "sense.in").open("w") as tx,
@@ -269,6 +275,7 @@ def main(root):
                     cmd=cmd,
                     goal=task.goal,
                     plan=task.plan,
+                    scan_xy=tracker.scan_xy,
                     icp=tracker.icp[-1],
                 )
                 print(json.dumps(row), file=log, flush=True)
@@ -307,4 +314,7 @@ def main(root):
 
 
 if __name__ == "__main__":
-    main(Path("/runlab"))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--goal", type=float, nargs=3, metavar=("X", "Y", "YAW"))
+    args = parser.parse_args()
+    main(Path("/runlab"), [args.goal] if args.goal else GOALS)

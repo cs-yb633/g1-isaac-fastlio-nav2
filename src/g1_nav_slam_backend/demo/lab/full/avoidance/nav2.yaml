@@ -1,0 +1,12 @@
+# Match /clock and lidar. Keep the downstream smoother (configured for
+# 0.8 rad/s^2 yaw acceleration), slowdown zone and stop zone unchanged.
+controller_server:
+  ros__parameters:
+    controller_frequency: 10.0
+    FollowPath:
+      max_angular_accel: 4.5
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      update_frequency: 5.0

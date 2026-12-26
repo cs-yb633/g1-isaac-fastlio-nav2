@@ -33,6 +33,8 @@ cat "$WORK/verify_step.json"
 
 正常答复包含 t（秒）、qpos（36）、qvel（35）、frames、unexpected_contact、fallen。frames 按每 5 ms 一个 qpos 排列，不含上一条请求的末帧，非空时最后一帧等于 qpos。第 i 帧（从 0 起）时间为 t − (steps − 1 − i) × 0.005。qpos 前七项为世界坐标 xyz、四元数 wxyz。unexpected_contact 是累计的非足底场景接触名称对，fallen 表示骨盆是否曾低于 0.48 m。格式错误返回含 error 的对象。
 
+答复还包含 `cart_trigger`。仅在[避障场景](avoidance/README.md)收到首条前进命令后，它才记录触发时刻，其余时间为 `null`。传感器仿真使用这一时间同步车体运动，导航客户端只收到扫描完成的序号。
+
 ## 记录
 
 walk.npz 保留 walking 示例的时间、位置、速度、速度命令、接触、里程和电机控制量。progress 为骨盆累计 XY 路径长度，reference 为空，initial_qpos 为第一物理步之前的状态。每个 50 Hz 记录的 cmd 表示该周期接受的 SDK2 速度。requests.jsonl 是输入请求，walk.rpc.jsonl 是内部 SDK2 调用，walk.json 汇总速度、里程、接触和停止时刻。verify_step.json 在最终应答后生成。核验程序检查逐条速度限值、SDK2 指令、网络系统调用以及从记录的 200 Hz 电机力矩再积分得到的状态误差。导航任务结果需由客户端单独判定。

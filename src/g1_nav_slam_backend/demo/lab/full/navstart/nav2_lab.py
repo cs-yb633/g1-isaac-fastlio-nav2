@@ -17,6 +17,9 @@ def main():
     ):
         raise SystemExit("Run in Docker with --network none and ROS_LOCALHOST_ONLY=1")
     params = str(Path(__file__).resolve().with_name("nav2_lab.yaml"))
+    profiles = [params]
+    if os.environ.get("CART_FROM_MAP") == "1":
+        profiles.append(str(Path(__file__).resolve().parents[1] / "avoidance/nav2.yaml"))
     names, nodes = [], []
 
     def add(package, executable, *, remap=()):
@@ -26,7 +29,7 @@ def main():
                 package=package,
                 executable=executable,
                 name=executable,
-                parameters=[params, {"use_sim_time": True}],
+                parameters=[*profiles, {"use_sim_time": True}],
                 remappings=list(remap),
                 output="screen",
                 on_exit=Shutdown(reason=executable + " exited"),

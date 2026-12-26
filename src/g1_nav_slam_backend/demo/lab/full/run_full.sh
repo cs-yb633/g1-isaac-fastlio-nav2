@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # Isolated, accelerated simulation. No hardware backend or host ROS networking.
 set -euo pipefail
+base=
+if [[ $# == 2 && $1 == --cart-from ]]; then
+    base=$(realpath "$2")
+elif [[ $# != 0 ]]; then
+    echo "Usage: $0 [--cart-from COMPLETED_RUN]" >&2
+    exit 2
+fi
 D=$(cd -- "$(dirname -- "$0")" && pwd)
 export WALKING_DIR=$(cd "$D/../walking" && pwd)
 export NAV_WS=$(cd "$D/../../../../.." && pwd)
@@ -27,10 +34,19 @@ ros=(docker run --rm -i --network none -u "$(id -u):$(id -g)" --shm-size=512m
     -e HOME=/tmp -e ROS_DOMAIN_ID=84 -e ROS_LOCALHOST_ONLY=1 -e OPENBLAS_NUM_THREADS=1
     -e PYTHONDONTWRITEBYTECODE=1 -e OMP_NUM_THREADS=1 -v "$NAV_WS/src:/ws/src:ro"
     -v "$D:/scripts:ro" -v "$LIO:/lio:ro" --tmpfs /lio/src/FAST_LIO/Log:rw,mode=1777
-    -v "$R:/runlab" -w /tmp --entrypoint bash "${ROS_IMAGE:-g1lab-nav:humble}" -s)
-(
-    cd survey
-    "${isolated[@]}" "${wbc_env[@]}" bash -se <<'WALK'
+    -e CART_FROM_MAP="${base:+1}" -v "$R:/runlab" -w /tmp --entrypoint bash "${ROS_IMAGE:-g1lab-nav:humble}" -s)
+if [[ -n $base ]]; then
+    # The survey predates the cart. Copy its reference poses only after navigation.
+    mkdir survey/pgo
+    cp -r "$base/grid" "$base/grid.json" .
+    cp "$base/survey/pgo/map_3d_pgo.pcd" survey/pgo/
+    "$PY" "$D/avoidance/cart.py" "$base/survey/scene.xml" nav/scene.xml
+    ln -s "$(realpath "$base/survey/meshes")" nav/meshes
+    export SCENE="$R/nav/scene.xml"
+else
+    (
+        cd survey
+        "${isolated[@]}" "${wbc_env[@]}" bash -se <<'WALK'
 set -eo pipefail
 "$WBC_PY" "$WALKING_DIR/compose.py" scene.xml
 strace -f -qq -e trace=network -e signal=none -o self_test.net "$WBC_PY" "$WALKING_DIR/sdk_adapter.py" > self_test.json
@@ -38,10 +54,10 @@ strace -f -qq -e trace=network -e signal=none -o walk.net "$WBC_PY" "$WALKING_DI
 "$WBC_PY" "$WALKING_DIR/verify_sdk.py" | tee verify_sdk.json
 "$WBC_PY" "$WALKING_DIR/verify_walk.py" | tee verify_walk.json
 WALK
-)
-"${isolated[@]}" "${wbc_env[@]}" "$WBC_PY" "$D/sensors.py" integrate survey
-"${isolated[@]}" "$PY" -u "$D/sensors.py" survey survey | tee survey/capture.log
-"${ros[@]}" <<'MAP'
+    )
+    "${isolated[@]}" "${wbc_env[@]}" "$WBC_PY" "$D/sensors.py" integrate survey
+    "${isolated[@]}" "$PY" -u "$D/sensors.py" survey survey | tee survey/capture.log
+    "${ros[@]}" <<'MAP'
 set -eo pipefail
 source /lio/install/setup.bash
 for p in /ws/src/*; do export PYTHONPATH=$p:$PYTHONPATH; done
@@ -55,9 +71,10 @@ done
 python3 -c 'from g1_nav_localization.g1_pcd_to_nav2_map import main; raise SystemExit(main())' \
     --pcd survey/pgo/map_3d_pgo.pcd --trajectory survey/pgo/trajectory_pgo.csv --output-dir grid | tee grid.json
 MAP
-export SCENE="$R/survey/scene.xml"
-ln -s ../survey/scene.xml nav/scene.xml
-ln -s ../survey/meshes nav/meshes
+    export SCENE="$R/survey/scene.xml"
+    ln -s ../survey/scene.xml nav/scene.xml
+    ln -s ../survey/meshes nav/meshes
+fi
 wait_for_pipe() {
     for ((n=0;n<300;n++)); do
         [[ -p "$1" ]] && return 0
@@ -86,12 +103,21 @@ for p in /ws/src/*; do export PYTHONPATH=$p:$PYTHONPATH; done
 bash /scripts/navstart/start_nav.sh > /runlab/nav/nav2.log 2>&1 &
 navpid=$!
 trap 'kill -INT "$navpid" 2>/dev/null || true; wait "$navpid" || true' EXIT
-timeout 360 python3 -u /scripts/navigation.py 2>&1 | tee /runlab/nav/client.log
+args=()
+if [[ -n $CART_FROM_MAP ]]; then args=(--goal 3.30 -0.85 -0.28); fi
+timeout 360 python3 -u /scripts/navigation.py "${args[@]}" 2>&1 | tee /runlab/nav/client.log
 NAV
 wait "$sensor" || { cat nav/sense.log; exit 1; }
 sensor=
 wait "$worker" || { cat nav/sim.log; exit 1; }
 worker=
 trap - EXIT
-"$PY" "$D/evaluate.py" --root "$R" --out "$R/metrics.json"
+if [[ -n $base ]]; then
+    cp "$base/survey/evaluation_only.npy" survey/
+    "$PY" "$D/evaluate.py" --root "$R" --stage nav --out "$R/metrics.json"
+    "${isolated[@]}" "${wbc_env[@]}" "$WBC_PY" "$D/avoidance/verify_avoidance.py" \
+        --root "$R" --out "$R/avoidance.json"
+else
+    "$PY" "$D/evaluate.py" --root "$R" --out "$R/metrics.json"
+fi
 echo "Completed simulation: $R"

@@ -1,0 +1,27 @@
+{
+  "goals": [
+    {
+      "goal": [
+        3.3,
+        -0.85,
+        -0.28
+      ],
+      "t": 33.294999,
+      "status": 4,
+      "pose": [
+        3.3322298965334256,
+        -0.8878343532000681,
+        -0.2800781240271085
+      ],
+      "error_m": 0.04970115202510739,
+      "yaw_error_rad": 7.812402710849486e-05
+    }
+  ],
+  "plans": 21,
+  "cmd_vel_messages": 473,
+  "fastlio_outputs": 291,
+  "lidar_scans": 294,
+  "imu_samples": 5880,
+  "icp_updates": 97,
+  "icp_accepted": 97
+}

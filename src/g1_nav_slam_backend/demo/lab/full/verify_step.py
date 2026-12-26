@@ -7,6 +7,7 @@ from pathlib import Path
 
 import mujoco as mj
 import numpy as np
+from avoidance import cart
 
 summary = json.loads(Path("walk.json").read_text())
 sdk = summary["unitree"]
@@ -59,8 +60,15 @@ data = mj.MjData(model)
 mj.mj_forward(model, data)
 np.testing.assert_array_equal(data.qpos, samples["initial_qpos"])
 assert len(samples["ctrl_200hz"]) == len(samples["time"]) * 4
+trigger = (
+    json.loads(Path("cart.json").read_text())["trigger"]
+    if cart.body_id(model) is not None
+    else None
+)
 max_error = np.zeros(3)
 for i, ctrl in enumerate(samples["ctrl_200hz"]):
+    if trigger is not None:
+        cart.place(data, data.time, trigger)
     data.ctrl[:] = ctrl
     mj.mj_step(model, data)
     if i % 4 == 3:

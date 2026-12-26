@@ -1,107 +1,96 @@
-# G1 Nav — Unitree G1 实机 3D/2D 建图与 Nav2 全向定点导航
-
-[![ROS 2 Humble](https://img.shields.io/badge/ROS%202-Humble-22314E?logo=ros)](https://docs.ros.org/en/humble/)
-[![Platform](https://img.shields.io/badge/Robot-Unitree%20G1%2029DoF-00A8E8)](https://www.unitree.com/g1)
-[![LiDAR](https://img.shields.io/badge/LiDAR-Livox%20Mid--360-orange)](https://www.livoxtech.com/mid-360)
-[![Tests](https://img.shields.io/badge/colcon%20test-58%20passed-brightgreen)](#验证与测试)
-
-面向真实 **Unitree G1（29DoF Rev 1.0 + Livox Mid-360）** 的生产级 ROS 2 Humble 自主建图、3D 重定位与 Nav2 全向定点导航工程。
+<h1 align="center">G1 Nav</h1>
 
 <p align="center">
-  <img src="docs/media/g1_nav_v2_preview.gif" alt="Unitree G1 V2 3D FAST-LIO2 + STVL + MPPI Simulation Demo" width="880"/>
+  <b>Unitree G1 · LiDAR–inertial mapping &amp; autonomous navigation</b><br>
+  用 FAST-LIO2 建图，让 Nav2 带着 G1 绕开障碍、走到目标点。
 </p>
 
-> 完整 1280×720 30fps 高清三维仿真演示视频：[docs/media/g1_nav_v2_3d_demo.mp4](docs/media/g1_nav_v2_3d_demo.mp4)（在 ROS 2 Humble 真实节点闭环驱动 + MuJoCo 3.7 Unitree G1 29-DoF 模型上渲染，零穿模校验通过）。
+<p align="center">
+  <a href="https://github.com/cs-yb633/g1-isaac-fastlio-nav2/actions/workflows/ci.yml"><img alt="G1 navigation CI" src="https://github.com/cs-yb633/g1-isaac-fastlio-nav2/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://docs.ros.org/en/humble/"><img alt="ROS 2 Humble" src="https://img.shields.io/badge/ROS_2-Humble-22314E?logo=ros"></a>
+  <a href="https://www.unitree.com/g1"><img alt="Unitree G1 29 DoF" src="https://img.shields.io/badge/Unitree_G1-29_DoF-087E8B"></a>
+  <a href="https://www.livoxtech.com/mid-360"><img alt="Livox Mid-360" src="https://img.shields.io/badge/Livox-Mid--360-E37730"></a>
+</p>
 
----
+<p align="center">
+  <a href="src/g1_nav_slam_backend/demo/lab/full/avoidance/README.md">避障复现</a> ·
+  <a href="src/g1_nav_slam_backend/demo/lab/full/README.md">建图与导航</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="docs/REAL_ROBOT_GUIDE.md">实机指南</a> ·
+  <a href="#开发文档">开发文档</a>
+</p>
 
-## 系统架构（V2 主力 3D 栈 + V1 轻量 2D 栈）
+<p align="center">
+  <a href="https://raw.githubusercontent.com/cs-yb633/g1-isaac-fastlio-nav2/main/docs/media/g1_cart.mp4"><img src="docs/media/g1_cart.gif" width="864" alt="MuJoCo 实验室仿真中，橙色推车移入 G1 的路线。Nav2 重规划，G1 从右侧绕过推车并到达绿色目标圈。"></a>
+  <br>
+  <b>推车挡路，G1 自主绕行</b> · MuJoCo 仿真 · 2× 预览<br>
+  <a href="https://raw.githubusercontent.com/cs-yb633/g1-isaac-fastlio-nav2/main/docs/media/g1_cart.mp4">▶ 原速视频 · 28 秒</a> ·
+  <a href="src/g1_nav_slam_backend/demo/lab/full/avoidance/results/avoidance.json">查看验收数据</a> ·
+  <a href="src/g1_nav_slam_backend/demo/lab/full/avoidance/results/repeat.json">独立复跑</a>
+</p>
 
-```text
-                    Unitree G1 实机 (Mid-360 3D LiDAR + IMU + /dog_odom)
-                                           │
-         ┌─────────────────────────────────┴─────────────────────────────────┐
-         ▼ (V2 主力 3D 栈 · 推荐)                                              ▼ (V1 轻量 2D 栈 · 快速回退)
-  FAST-LIO2 (6-DoF LiDAR-IMU)                                          g1_odom_tf_node (/dog_odom 资格门校验)
-         │                                                                   │
-  g1_fastlio_odom_bridge ──► TF (odom -> base_footprint) + /odom             ├──► pointcloud_to_laserscan (/scan_raw)
-         │                                                                   └──► g1_scan_filter (机身自过滤+去噪 -> /scan)
-  g1_pointcloud_ground_filter ──► /g1/obstacle_cloud (3D 去地面/机身)                  │
-         │                                                                   SLAM Toolbox (建图 / 定位) 或 AMCL
-  g1_3d_localizer (3D ICP + 多航向重定位) ──► TF (map -> odom)                         │
-         │                                                                           ▼
-         └──────────────────────────► Nav2 规划与控制 ◄───────────────────────────────┘
-                   V2: SmacPlanner2D + MPPI Omni (含横移 vy) + STVL 3D 时空体素避障
-                   V1: Navfn A*      + Regulated Pure Pursuit (差速先转后走)
-                                           │
-                                  velocity_smoother
-                                           │
-                           collision_monitor (前方 0.45m 停障 / 0.85m 减速)
-                                           │
-                     g1_cmd_vel_executor (死区 / 非对称加减速 / 看门狗 / /g1/e_stop / FSM 500,801)
-                                           │
-                               Unitree G1 LocoClient (SetVelocity / StopMove)
-```
+只给 Nav2 **一个终点**。G1 出发后，橙色推车从侧面移入通道，停在建图时空着的位置。白色虚线是最初的路线，蓝线是 Nav2 当前的规划，黄线是 G1 的定位轨迹。左上角显示在线激光扫描，橙色车形用于回放标注。
 
----
+| 原路线穿过车位的长度 | 全身与车体最小间隙 | 回执时骨盆距目标 | Nav2 回执 |
+| :---: | :---: | :---: | :---: |
+| **66.5 cm** | **53.7 cm** | **5.63 cm** | **SUCCEEDED** |
 
-## 工程模块一览
+以上是视频这一轮的测量值。以 200 Hz 回放 7,280 个物理步，检查 G1 全身与推车的碰撞几何体，未发生碰撞或跌倒。行走使用宇树官方 [SDK2 LocoClient](https://github.com/unitreerobotics/unitree_sdk2_python/blob/65691c8a8bc53b98d3976dba4dbf9d5d20b2e7f5/unitree_sdk2py/g1/loco/g1_loco_client.py)，传输端在进程内模拟，未连接真机。
 
-| ROS 2 包 | 职责与核心节点 |
-|---|---|
-| **`g1_nav_localization`** | **V2 3D 核心**：`g1_fastlio_odom_bridge`（FAST-LIO2 6-DoF 转平面 TF + `/odom`）、`g1_3d_localizer`（3D ICP 扫图配准与多航向重定位）、`g1_pointcloud_ground_filter`（去地面/天花板/G1机身输出 `/g1/obstacle_cloud` 给 STVL）、`g1_pcd_to_nav2_map`（3D PCD 投影干净 2D Nav2 地图） |
-| **`g1_nav_adapter`** | `g1_odom_tf_node`（`/dog_odom` 启动资格门校验 + 平面 TF + `/odom`）、`g1_scan_filter`（机身自过滤 + 噪点剔除 + RELIABLE `/scan`）、`g1_lidar_check`（3 秒自动判定 Mid-360 倒装/正装）、`dog_odom_probe` / `dog_odom_analyze` |
-| **`g1_nav_control`** | `g1_cmd_vel_executor`（多级安全门、死区、非对称加减速平滑、FSM 轮询缓存、`/g1/e_stop` 软急停、退出自动停机）、`g1_waypoint_nav`（实时采点 `save` / 设初始位姿 `set-initial` / 单点 `goto` / 多点巡航 `patrol`）、`g1_fsm_tool`（独立手动 FSM 切换工具） |
-| **`g1_nav_bringup`** | V2 启动文件（`mapping_3d.launch.py`、`navigation_3d.launch.py`）、V1 启动文件（`sensing.launch.py`、`mapping.launch.py`、`navigation.launch.py`）、完整参数与 3D/2D RViz2 配置 |
-| **`g1_nav_description`** | G1 29DoF Rev 1.0 导航坐标系描述 |
+## 更多演示
 
----
+| 实验室建图与四点导航 | V2 全向导航 |
+| :---: | :---: |
+| [![FAST-LIO2 建图与回环优化](docs/media/lab_mapping.jpg)](https://raw.githubusercontent.com/cs-yb633/g1-isaac-fastlio-nav2/main/src/g1_nav_slam_backend/demo/lab/full/media/g1_lab_full.mp4) | [![G1 在走廊中全向导航](docs/media/v2_navigation.jpg)](https://raw.githubusercontent.com/cs-yb633/g1-isaac-fastlio-nav2/main/docs/media/g1_nav_v2_3d_demo.mp4) |
+| FAST-LIO2 生成 3D 点云，接受 2 条回环，导出栅格后依次到达 4 个目标。 | 用 STVL 表示三维障碍，MPPI Omni 控制前进、横移与转向。 |
+| [▶ 完整视频](https://raw.githubusercontent.com/cs-yb633/g1-isaac-fastlio-nav2/main/src/g1_nav_slam_backend/demo/lab/full/media/g1_lab_full.mp4) · [建图与定位指标](src/g1_nav_slam_backend/demo/lab/full/results/metrics.json) | [▶ 完整视频](https://raw.githubusercontent.com/cs-yb633/g1-isaac-fastlio-nav2/main/docs/media/g1_nav_v2_3d_demo.mp4) · [参数配置](src/g1_nav_bringup/config/nav2_mppi_stvl_params.yaml) |
 
-## 快速上手
+## 快速开始
 
-详细实机操作 SOP 请见 **[实机建图与定点导航操作指南](docs/REAL_ROBOT_GUIDE.md)**。
+在仓库根目录构建 [ROS 2 Humble 容器](docs/USAGE.md)。以下命令只做编译和测试，限制 ROS 通信到本机。
 
 ```bash
-# 1. 构建并进入隔离容器（Ubuntu 22.04 + ROS 2 Humble + CycloneDDS 0.10.x + FAST-LIO2 + STVL + MPPI）
 docker compose build g1-nav
-docker compose run --rm g1-nav bash
-
-# 2. 编译并运行全部测试
-colcon build --symlink-install && source install/setup.bash
-colcon test && colcon test-result --verbose
-
-# 3. 接机只读自检（网络 + 话题 + Mid-360 倒装/正装自动判定 + FSM 状态）
-./scripts/check_g1.sh
-
-# 4. V2 3D 建图与一键存图（同时生成 map_3d.pcd + map.yaml/.pgm）
-./scripts/start_mapping_3d.sh my_lab --profile g1_29dof_rev_1_0_inverted
-./scripts/save_map_3d.sh my_lab
-
-# 5. V2 3D 定位 + STVL + MPPI 全向导航（先 dry-run 验证，确认无误再加 --live）
-./scripts/start_navigation_3d.sh my_lab
-./scripts/start_navigation_3d.sh my_lab --live
-
-# 6. 实时采点、单点导航与多点巡航（任意时刻 ./scripts/e_stop.sh 一键软急停）
-ros2 run g1_nav_control g1_waypoint_nav save dock
-ros2 run g1_nav_control g1_waypoint_nav goto dock
-ros2 run g1_nav_control g1_waypoint_nav patrol desk_a lab_bench dock --wait-sec 2.0
+docker compose run --rm -e ROS_LOCALHOST_ONLY=1 g1-nav bash -ec '
+  source /opt/ros/humble/setup.bash
+  colcon build --symlink-install
+  source install/setup.bash
+  colcon test --return-code-on-test-failure
+  colcon test-result --verbose
+'
 ```
 
-> 如需使用轻量 2D 栈（SLAM Toolbox + AMCL + Regulated Pure Pursuit），直接运行 `./scripts/start_mapping.sh`、`./scripts/save_map.sh` 与 `./scripts/start_navigation.sh` 即可无缝切换。
+- **复现首页演示**　按照[仿真环境说明](src/g1_nav_slam_backend/demo/lab/full/README.md#复跑)准备实验室场景、G1 网格、步态权重和 FAST-LIO2 工作区。先生成地图，再用[推车场景](src/g1_nav_slam_backend/demo/lab/full/avoidance/README.md#复跑)复用同一张地图。外部场景和权重需另行准备。
+- **连接 G1**　先按[实机指南](docs/REAL_ROBOT_GUIDE.md)核对网卡、雷达安装方向、坐标系和运动状态，再运行 `./scripts/check_g1.sh`。导航脚本默认使用 `dry_run`。仿真结果不能替代实机制动与避障测试。
 
----
+## 如何选择导航配置
 
-## 验证与测试
+| 应用 | 建图与定位 | 规划与控制 |
+| --- | --- | --- |
+| [首页实验室仿真](src/g1_nav_slam_backend/demo/lab/full/navstart/nav2_lab.yaml) | FAST-LIO2、回环优化、3D ICP、实时点云投影 | NavFn A*、Regulated Pure Pursuit、激光代价地图 |
+| [V2 三维导航](src/g1_nav_bringup/launch/navigation_3d.launch.py) | FAST-LIO2、3D ICP、地面过滤 | SmacPlanner2D、MPPI Omni、STVL |
+| [V1 二维导航](src/g1_nav_bringup/launch/navigation.launch.py) | 里程计、SLAM Toolbox 或 AMCL | NavFn、Regulated Pure Pursuit |
 
-- **5 个 ROS 2 包全部编译与测试通过**：涵盖里程计数学分解、启动资格门、机身自过滤/去噪、Mid-360 朝向判定、二进制/ASCII PCD 读写、FAST-LIO2 坐标桥接、3D 地面/机身过滤、3D ICP 与多航向重定位、PCD 投影 2D 地图、速度限幅/死区/非对称加减速/看门狗、FSM 缓存、软急停与异常容错、航点持久化及全部 V1/V2 配置与 Launch 解析。
-- **多节点 ROS 2 Humble 实时 DDS 联调 + MuJoCo 3D 零穿模仿真验证**：全链路节点实时闭环通过。
+<details>
+<summary><b>查看建图、存图和导航命令</b></summary>
 
-## 文档索引
+在完成接机检查的容器内执行。下面以倒装 Mid-360 为例。建图期间在另一个已加载工作区的终端保存地图，结束建图后再启动导航检查。
 
-- [实机建图与定点导航操作指南](docs/REAL_ROBOT_GUIDE.md)
-- [依赖锁定（含 FAST-LIO2 / Livox-SDK2 / Unitree SDK）](docs/DEPENDENCY_LOCK.md)
-- [Docker 环境使用说明](docs/USAGE.md)
-- [架构说明](docs/ARCHITECTURE.md)
-- [TF 树与约束](docs/TF_TREE.md)
-- [手动 FSM 工具与安全约束](docs/SAFETY_FSM.md)
-- [`/dog_odom` 只读记录与分析](docs/ODOMETRY_CHARACTERIZATION.md)
+```bash
+./scripts/start_mapping_3d.sh my_lab --profile g1_29dof_rev_1_0_inverted
+./scripts/save_map_3d.sh my_lab
+./scripts/start_navigation_3d.sh my_lab
+```
+
+二维流程使用 `start_mapping.sh`、`save_map.sh` 和 `start_navigation.sh`。定点保存、单点导航、多点巡航和软急停的操作顺序见[实机指南](docs/REAL_ROBOT_GUIDE.md)。
+
+</details>
+
+## 开发文档
+
+| 模块 | 入口 |
+| --- | --- |
+| 架构与标定 | [系统架构](docs/ARCHITECTURE.md) · [TF 树](docs/TF_TREE.md) · [G1 描述](src/g1_nav_description) · [里程计](docs/ODOMETRY_CHARACTERIZATION.md) |
+| 感知与建图 | [传感器适配](src/g1_nav_adapter) · [D435 融合](docs/PERCEPTION_D435_FUSION.md) · [回环与位姿图](docs/PGO_BACKEND.md) · [三维定位](src/g1_nav_localization) |
+| 导航与控制 | [启动与配置](src/g1_nav_bringup) · [运动控制](src/g1_nav_control) · [FSM 与急停](docs/SAFETY_FSM.md) · [任务监管](docs/MISSION_SUPERVISOR.md) |
+| 测试与部署 | [基准与 CI](docs/BENCHMARK_AND_CI.md) · [依赖版本](docs/DEPENDENCY_LOCK.md) · [Orin ARM64](deploy/orin_arm64/README.md) · [Foxglove](deploy/foxglove) |

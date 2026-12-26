@@ -1,0 +1,201 @@
+{
+  "passed": true,
+  "method": "Global plan centerlines vs final cart footprint. MuJoCo signed distances over all collision pairs at 5 ms states, not continuous swept volumes.",
+  "event": {
+    "trigger": 7.3,
+    "start": [
+      7.65,
+      3.37,
+      0.0
+    ],
+    "end": [
+      7.65,
+      1.54,
+      0.0
+    ],
+    "half": [
+      0.32,
+      0.4
+    ],
+    "moving_at": 7.7,
+    "parked_at": 9.7,
+    "lidar": {
+      "total_scans": 337,
+      "scans_with_hits": 337,
+      "hits_while_moving": 5343,
+      "hits_after_parking": 147086
+    }
+  },
+  "plans": {
+    "plans_recorded": 24,
+    "original_plan_s": 7.194999,
+    "original_path_length_inside_parked_cart_m": 0.6646226948952794,
+    "original_path_to_initial_cart_m": 1.336661109131874,
+    "first_clear_plan_s": 9.594999,
+    "first_clear_plan_centerline_gap_m": 0.3201953384418932,
+    "clear_plans_spanning_cart": 12,
+    "spanning_plans": [
+      {
+        "time_s": 8.394999,
+        "side": "blocked",
+        "centerline_gap_m": 0.0
+      },
+      {
+        "time_s": 9.594999,
+        "side": "right",
+        "centerline_gap_m": 0.3201953384418932
+      },
+      {
+        "time_s": 10.894999,
+        "side": "left",
+        "centerline_gap_m": 0.18549192357165958
+      },
+      {
+        "time_s": 12.194999,
+        "side": "left",
+        "centerline_gap_m": 0.18549192357165958
+      },
+      {
+        "time_s": 13.494999,
+        "side": "right",
+        "centerline_gap_m": 0.6696573972650256
+      },
+      {
+        "time_s": 14.694999,
+        "side": "right",
+        "centerline_gap_m": 0.6696573972650256
+      },
+      {
+        "time_s": 15.994999,
+        "side": "left",
+        "centerline_gap_m": 0.18491223301011134
+      },
+      {
+        "time_s": 17.294999,
+        "side": "right",
+        "centerline_gap_m": 0.5357298398569806
+      },
+      {
+        "time_s": 18.494999,
+        "side": "right",
+        "centerline_gap_m": 0.5357298398569806
+      },
+      {
+        "time_s": 19.694999,
+        "side": "right",
+        "centerline_gap_m": 0.5565877512817375
+      },
+      {
+        "time_s": 20.994999,
+        "side": "right",
+        "centerline_gap_m": 0.5054766228783916
+      },
+      {
+        "time_s": 22.294999,
+        "side": "right",
+        "centerline_gap_m": 0.7266932432842996
+      },
+      {
+        "time_s": 23.594999,
+        "side": "right",
+        "centerline_gap_m": 0.6950884453942686
+      }
+    ],
+    "committed_plan_s": 17.294999,
+    "committed_plan_centerline_gap_m": 0.5357298398569806,
+    "executed_side": "right",
+    "pelvis_pass_s": 26.325,
+    "signed_lateral_offset_at_pass_m": -1.0639006213179816,
+    "peak_abs_offset_from_start_goal_line_m": 1.09226914740125,
+    "peak_distance_to_original_polyline_m": 1.1775986161443652,
+    "peak_distance_time_s": 26.12,
+    "pelvis_path_gap_to_parked_footprint_m": 0.7116457855165979
+  },
+  "clearance": {
+    "mujoco_version": "3.3.4",
+    "physics_hz": 200,
+    "sampled_states": 8141,
+    "end_time_s": 40.7,
+    "robot_collision_geoms": 52,
+    "cart_collision_geoms": 7,
+    "geom_pairs_per_state": 364,
+    "minimum_clearance_m": 0.5379597201222189,
+    "closest_time_s": 30.27,
+    "minimum_during_motion_m": 0.76604318416263,
+    "nearest_robot_body": "left_shoulder_roll_link",
+    "nearest_cart_geom": "cart_lid",
+    "nearest_geom_ids": [
+      3401,
+      3344
+    ],
+    "nearest_segment_world_m": [
+      [
+        8.241311106363254,
+        0.6865028804368155,
+        0.9912366581780154
+      ],
+      [
+        7.965000000000001,
+        1.146,
+        1.035
+      ]
+    ],
+    "minimum_pelvis_height_m": 0.7368307858864743,
+    "fallen": false,
+    "unexpected_external_contacts": 0,
+    "cart_contacts": 0
+  },
+  "goal": {
+    "time_s": 37.594999,
+    "goal": [
+      3.3,
+      -0.85,
+      -0.28
+    ],
+    "status": 4,
+    "estimate_xy_m": [
+      3.317876310879941,
+      -0.903439535188905
+    ],
+    "estimate_error_m": 0.05635021217247115,
+    "estimate_yaw_error_deg": 0.37031477352649,
+    "pelvis_xy_m": [
+      3.326315105290944,
+      -0.9072241725024277
+    ],
+    "pelvis_error_m": 0.06298484488399642,
+    "settled_pelvis_xy_m": [
+      3.3213613508606796,
+      -0.9297913055196155
+    ],
+    "settled_pelvis_error_m": 0.08260120911413886
+  },
+  "base_error": {
+    "samples": 334,
+    "xy_rmse_m": 0.0037348878696809406,
+    "xy_p95_m": 0.005503114917214629,
+    "xy_max_m": 0.009044902290425469,
+    "last_xy_m": 0.003154461957697493,
+    "yaw_rmse_deg": 0.037113486834388795,
+    "yaw_max_deg": 0.09452642093671605
+  },
+  "verified_replay": {
+    "steps": 8140,
+    "frames": 2035,
+    "api_counts": {
+      "7001": 1936,
+      "7105": 1937
+    },
+    "rpc_velocity_pairs": 1935,
+    "physics_hz": 200,
+    "sdk_update_hz": 50,
+    "max_error_time_qpos_qvel": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "network_syscalls": 0,
+    "fallen": false,
+    "unexpected_contact": []
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "method": "XY ATE in the first IMU frame leveled to gravity. No trajectory alignment.",
+  "nav": {
+    "reference": {
+      "first_time_s": 5.095,
+      "origin_world_m": [
+        5.702784045246828,
+        1.9146974256283473,
+        1.2619625317501795
+      ],
+      "initial_yaw_rad": -0.004834632284608453,
+      "duration_s": 29.299999999999997,
+      "scans": 294
+    },
+    "base": {
+      "samples": 291,
+      "xy_rmse_m": 0.0038898539765233955,
+      "xy_p95_m": 0.005941195082211637,
+      "xy_max_m": 0.008220007373074564,
+      "last_xy_m": 0.0026539265451670153,
+      "yaw_rmse_deg": 0.03248510200224232,
+      "yaw_max_deg": 0.09452642093671605
+    },
+    "goals": [
+      {
+        "time_s": 33.294999,
+        "goal": [
+          3.3,
+          -0.85,
+          -0.28
+        ],
+        "status": 4,
+        "estimate_xy_m": [
+          3.3322298965334256,
+          -0.8878343532000681
+        ],
+        "estimate_error_m": 0.04970115202510739,
+        "estimate_yaw_error_deg": 0.004476177031882388,
+        "pelvis_xy_m": [
+          3.3390595191011103,
+          -0.8905227347973192
+        ],
+        "pelvis_error_m": 0.05628266223148907
+      }
+    ],
+    "plan_frames": 21,
+    "icp_updates": 97,
+    "icp_accepted": 97,
+    "received_plans": 21,
+    "cmd_vel_messages": 473,
+    "max_abs_cmd": [
+      0.3,
+      0.0,
+      0.45
+    ],
+    "max_time_difference_us": 1.00000000458067,
+    "initial_base_xy_m": [
+      -0.04166388111464421,
+      0.020014735662451752
+    ],
+    "initial_pelvis_xy_m": [
+      -0.03502466722696463,
+      0.0204022985890832
+    ],
+    "initial_estimate_xy_m": [
+      -0.04064692446241611,
+      0.01598710603563399
+    ],
+    "mean_estimate_minus_base_xy_m": [
+      0.0007714127161670349,
+      -0.0033304451875439648
+    ],
+    "initial_imu_to_base_xy_m": 0.046221949690304326,
+    "max_base_to_pelvis_xy_m": 0.009593858285558114,
+    "peak_pelvis_goal_error_m": 0.05628266223148907,
+    "pelvis_distance_m": 5.51463080147443,
+    "last_pelvis_xy_m": [
+      3.331985786515566,
+      -0.9167009735640592
+    ],
+    "last_pelvis_goal_error_m": 0.07397371434105972,
+    "verified_replay": {
+      "steps": 7280,
+      "frames": 1820,
+      "api_counts": {
+        "7001": 1721,
+        "7105": 1722
+      },
+      "rpc_velocity_pairs": 1720,
+      "physics_hz": 200,
+      "sdk_update_hz": 50,
+      "max_error_time_qpos_qvel": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "network_syscalls": 0,
+      "fallen": false,
+      "unexpected_contact": []
+    }
+  }
+}
