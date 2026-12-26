@@ -279,3 +279,41 @@ def test_depth_time_validation_tf_fallback_and_epoch_reset(graph):
     node._now_ns()
     assert not node._pending
     assert not node._buffer.can_transform(BASE, "torso_link", t)
+
+
+@pytest.mark.parametrize("pitch, height", [(-10, -0.18), (5, 0.18), (10, 0.18)])
+def test_stamped_center_height_and_extended_ramp_reach_fusion(graph, pitch, height):
+    camera = graph.add(G1D435ObstacleNode, input_mode="pointcloud")
+    graph.add(G1SensorFusionNode)
+    raw = graph.publisher("/camera/depth/color/points")
+    lidar = graph.publisher("/g1/obstacle_cloud")
+    output = graph.capture("/g1/fused_obstacle_cloud")
+    ground = graph.capture("/g1/d435_ground_cloud")
+    graph.wait(lambda: raw.get_subscription_count() and lidar.get_subscription_count()
+               and camera.count_subscribers("/g1/d435_ground_cloud") == 2
+               and camera.count_subscribers("/g1/d435_obstacle_cloud"))
+
+    x, y = np.meshgrid(np.arange(0.30, 2.81, 0.03), np.arange(-0.4, 0.4, 0.03))
+    slope = np.tan(np.deg2rad(pitch))
+    box = (abs(x - 0.35) < 0.05) & (abs(y) < 0.1) & (pitch < 0)
+    z = height + x * slope + 0.08 * box
+    scene = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    stamp = graph.stamp()
+    ns = Time.from_msg(stamp).nanoseconds
+    # The latest TF is outside the allowed fit offset. Only interpolation at
+    # the measurement time gives the correct height for this first frame.
+    for sign in (-1, 1):
+        t = Time(nanoseconds=ns + sign * 50_000_000).to_msg()
+        tf = pose("robot_center", t, z=0.726 + height + sign * 0.09)
+        camera._buffer.set_transform(tf, "sim")
+    raw.publish(make_cloud(scene, stamp, BASE))
+    lidar.publish(make_cloud(scene[scene[:, 2] >= 0.14], stamp, BASE))
+    graph.wait(lambda: output and ground)
+    assert output[-1].header.stamp == ground[-1].header.stamp == stamp
+    assert np.max(read_xyz(ground[-1])[:, 0]) > 2.7
+    points = read_xyz(output[-1])
+    if pitch < 0:
+        assert len(points)
+        np.testing.assert_allclose(points[:, 2] - points[:, 0] * slope - height, 0.08, atol=1e-5)
+    else:
+        assert not len(points)

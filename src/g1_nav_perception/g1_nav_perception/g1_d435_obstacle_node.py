@@ -39,12 +39,16 @@ class G1D435ObstacleNode(Node):
 
         self._frame = param("output_frame", "base_footprint")
         self._torso = param("torso_frame", "torso_link")
+        self._center = param("center_frame", "robot_center")
+        self._nominal_z = param("nominal_base_height_m", 0.726)
+        if not np.isfinite(self._nominal_z) or self._nominal_z <= 0:
+            raise ValueError("invalid nominal robot center height")
         link = param("camera_link_frame", "d435_link")
         optical = param("optical_frame", "camera_depth_optical_frame")
-        names = (self._frame, self._torso, link, optical)
+        names = (self._frame, self._torso, self._center, link, optical)
         if len(set(names)) != len(names) or any(not f or f.startswith("/") for f in names):
             raise ValueError("expected distinct, nonempty TF frames without leading /")
-        self._non_optical = (self._frame, self._torso, link)
+        self._non_optical = names[:-1]
         self._mounts = {}
         xyz = param("d435_xyz", list(D435_XYZ))
         rpy = param("d435_rpy", list(D435_RPY))
@@ -134,6 +138,16 @@ class G1D435ObstacleNode(Node):
             torso = self._buffer.lookup_transform(self._frame, self._torso, stamp)
             return _matrix(torso.transform) @ self._mounts[frame]
 
+    def _foot_height(self, stamp):
+        # The planar odometry bridge leaves vertical motion on robot_center.
+        # Depth-only simulations may omit this frame. If a dynamic sample is
+        # merely late, let the normal TF queue wait for it, never use latest.
+        try:
+            center = self._buffer.lookup_transform(self._frame, self._center, stamp)
+        except tf2_ros.LookupException:
+            return None
+        return _matrix(center.transform)[2, 3] - self._nominal_z
+
     def _filter_ready(self):
         # Do not block TF or CameraInfo callbacks. Process at most one ready frame
         # per tick, allowing a bad frame ID to expire without starving good data.
@@ -154,16 +168,18 @@ class G1D435ObstacleNode(Node):
                     self._pending.append((ns, msg))
                     continue
             try:
-                tf = self._transform(msg.header.frame_id, Time.from_msg(msg.header.stamp))
+                stamp = Time.from_msg(msg.header.stamp)
+                tf = self._transform(msg.header.frame_id, stamp)
+                foot_z = self._foot_height(stamp)
                 if info is not None:
                     points = image_to_xyz(msg, info, self._stride)
                 else:
                     points = read_xyz(msg)
                 points = np.einsum("ij,kj->ki", tf[:3, :3], points) + tf[:3, 3]
-                points = filter_points(points, self._depth)
+                points = filter_points(points, self._depth, foot_z=foot_z)
                 if not len(points):
                     # Break any drop streak without publishing a false all-clear.
-                    self._ground.segment(points)
+                    self._ground.segment(points, foot_z=foot_z, stamp_ns=ns)
                     continue
             except tf2_ros.TransformException as exc:
                 if now - ns > self._max_age_ns // 2:
@@ -180,7 +196,7 @@ class G1D435ObstacleNode(Node):
 
             if ns - self._last_stamp > self._max_age_ns:
                 self._ground.reset()
-            result = self._ground.segment(points)
+            result = self._ground.segment(points, foot_z=foot_z, stamp_ns=ns)
             if not 0 <= self._now_ns() - ns <= self._max_age_ns:
                 self._ground.reset()
                 return

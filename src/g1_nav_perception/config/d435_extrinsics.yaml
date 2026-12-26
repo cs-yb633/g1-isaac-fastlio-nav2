@@ -5,6 +5,9 @@ g1_d435_obstacle:
     camera_info_topic: /camera/depth/camera_info
     cloud_topic: /camera/depth/color/points
     output_frame: base_footprint
+    # Match the FAST-LIO bridge. Its planar TF leaves elevation on robot_center.
+    center_frame: robot_center
+    nominal_base_height_m: 0.726
     # Nominal G1 29DoF Rev 1.0 torso_link <- d435_link. Only the fixed
     # joint may be substituted. The torso pose still needs stamped TF.
     use_extrinsics_fallback: true
@@ -32,3 +35,5 @@ g1_d435_obstacle:
     max_obstacle_height: 1.65
     negative_threshold: -0.12
     confirmation_frames: 2
+    max_plane_age_sec: 0.5
+    max_fallback_frames: 5

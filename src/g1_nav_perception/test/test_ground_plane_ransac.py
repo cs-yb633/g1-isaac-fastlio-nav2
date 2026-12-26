@@ -118,3 +118,89 @@ def test_ground_limits_are_configurable():
     assert len(single.virtual_obstacles) > 0
     with pytest.raises(ValueError):
         GroundConfig(confirmation_frames=0)
+
+
+@pytest.mark.parametrize("pitch", [-10, 10])
+def test_track_moving_ramp_without_center_tf(pitch):
+    segmenter = GroundSegmenter()
+    for step in range(25):
+        distance = step * 0.025
+        pitch_z = distance * np.tan(np.deg2rad(pitch))
+        points = _floor(pitch, offset=pitch_z)
+        box = ((abs(points[:, 0] + distance - 0.95) < 0.05)
+               & (abs(points[:, 1]) < 0.1) & (pitch < 0))
+        points[box, 2] += 0.08
+        result = segmenter.segment(points)
+        assert not result.fallback
+        assert np.array_equal(result.obstacles, points[box])
+        assert not len(result.virtual_obstacles)
+        assert len(result.inliers) == len(points) - box.sum()
+
+
+@pytest.mark.parametrize("pitch", [-10, 10])
+def test_moving_ramp_drop_is_not_adopted_as_ground(pitch):
+    segmenter = GroundSegmenter()
+    for i in range(2):
+        height = -0.18 + i * 0.005
+        step = _floor(pitch, offset=height)
+        lower = step[:, 0] > 0.60
+        step[lower, 2] -= 0.25
+        result = segmenter.segment(step, foot_z=height, stamp_ns=10**9 + i * 10**8)
+        assert not result.fallback
+        assert np.array_equal(result.negative, step[lower])
+        assert np.array_equal(result.inliers, step[~lower])
+        assert bool(len(result.virtual_obstacles)) == (i == 1)
+
+
+def test_failed_fits_follow_stamped_feet_without_renewing_plane():
+    segmenter = GroundSegmenter(GroundConfig(max_plane_age_sec=0.15))
+    start = 10**9
+    fit = segmenter.segment(_floor(-10, offset=-0.2), foot_z=-0.2, stamp_ns=start)
+    assert not fit.fallback
+    for i in range(1, 5):
+        height = -0.2 - 0.01 * i
+        result = segmenter.segment([], foot_z=height, stamp_ns=start + i * 50_000_000)
+        assert result.fallback and not len(result.inliers)
+        if i < 4:
+            assert result.plane[:3] == pytest.approx(fit.plane[:3])
+            assert -result.plane[3] / result.plane[2] == pytest.approx(height)
+        else:
+            assert result.plane == pytest.approx([0., 0., 1., -height])
+    segmenter.segment(_floor(8), stamp_ns=start + 300_000_000)
+    assert np.array_equal(segmenter.segment([], stamp_ns=start).plane, [0., 0., 1., 0.])
+
+
+def test_unstamped_fallback_expires_and_does_not_accept_a_raised_platform():
+    segmenter = GroundSegmenter(GroundConfig(max_fallback_frames=2))
+    fit = segmenter.segment(_floor(8))
+    for _ in range(2):
+        result = segmenter.segment(_floor(8, offset=0.08))
+        assert result.fallback and not len(result.inliers)
+        assert np.array_equal(result.plane, fit.plane)
+        assert len(result.obstacles) == len(_floor())
+    result = segmenter.segment([])
+    assert np.array_equal(result.plane, [0., 0., 1., 0.])
+
+
+def test_far_patch_needs_continuous_ground_and_preserves_box():
+    x, y = np.meshgrid(np.arange(0.3, 2.81, 0.03), np.arange(-0.4, 0.4, 0.03))
+    # A change of pitch beyond 2 m must not tilt the near plane.
+    z = np.minimum(x, 2.) * np.tan(np.deg2rad(5))
+    z += np.maximum(x - 2., 0.) * np.tan(np.deg2rad(10))
+    points = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    far = points[:, 0] > 2.
+    box = (abs(points[:, 0] - 2.60) < 0.07) & (abs(points[:, 1]) < 0.10)
+    points[box, 2] += 0.08
+    result = GroundSegmenter().segment(points)
+    assert len(result.inliers) == len(points) - box.sum()
+    assert np.array_equal(result.obstacles, points[box])
+    assert -result.plane[0] / result.plane[2] == pytest.approx(np.tan(np.deg2rad(5)))
+
+    # No support across a gap, or from a raised, discontinuous far surface.
+    gap = abs(points[:, 0] - 2.) > 0.2
+    disconnected = GroundSegmenter().segment(points[gap])
+    assert np.all(disconnected.inliers[:, 0] <= 2.)
+    points[far, 2] += 0.08
+    raised = GroundSegmenter().segment(points)
+    assert np.all(raised.inliers[:, 0] <= 2.)
+    assert np.array_equal(raised.obstacles, points[far])
