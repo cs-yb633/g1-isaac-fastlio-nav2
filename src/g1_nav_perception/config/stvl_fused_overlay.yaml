@@ -1,0 +1,20 @@
+# Apply after g1_nav_bringup/config/nav2_mppi_stvl_params.yaml.
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      stvl_layer:
+        observation_sources: fused_obstacles
+        fused_obstacles:
+          data_type: PointCloud2
+          topic: /g1/fused_obstacle_cloud
+          marking: true
+          # Mixed viewpoints have no single clearing frustum. Use the layer's voxel decay.
+          clearing: false
+          obstacle_range: 6.0
+          # Height was classified relative to the local plane. Keep downhill returns too.
+          min_obstacle_height: -0.60
+          max_obstacle_height: 2.25
+          expected_update_rate: 0.0
+          observation_persistence: 0.0
+          filter: "none"
+          clear_after_reading: true

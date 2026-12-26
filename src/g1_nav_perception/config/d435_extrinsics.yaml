@@ -1,0 +1,34 @@
+g1_d435_obstacle:
+  ros__parameters:
+    input_mode: image  # image or pointcloud
+    image_topic: /camera/depth/image_rect_raw
+    camera_info_topic: /camera/depth/camera_info
+    cloud_topic: /camera/depth/color/points
+    output_frame: base_footprint
+    # Nominal G1 29DoF Rev 1.0 torso_link <- d435_link. Only the fixed
+    # joint may be substituted. The torso pose still needs stamped TF.
+    use_extrinsics_fallback: true
+    torso_frame: torso_link
+    camera_link_frame: d435_link
+    optical_frame: camera_depth_optical_frame
+    d435_xyz: [0.0576235, 0.01753, 0.42987]
+    d435_rpy: [0.0, 0.8307767239493009, 0.0]
+    max_age_sec: 0.5
+    camera_info_slop_sec: 0.1
+    pixel_stride: 4
+    voxel_size: 0.025
+    outlier_radius: 0.07
+    min_neighbors: 2
+    max_range: 3.0
+    foot_x: 0.26
+    foot_y: 0.22
+    body_x: 0.24
+    body_y: 0.36
+    max_slope_deg: 15.0
+    max_ground_offset: 0.05
+    inlier_threshold: 0.02
+    min_inliers: 12
+    min_obstacle_height: 0.06
+    max_obstacle_height: 1.65
+    negative_threshold: -0.12
+    confirmation_frames: 2
