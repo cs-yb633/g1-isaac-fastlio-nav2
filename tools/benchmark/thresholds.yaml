@@ -1,0 +1,59 @@
+# SI units unless the key says otherwise. Bounds are inclusive.
+common:
+  fit_coverage: {min: 0.95}
+  cloud_coverage: {min: 0.98}
+  scan_coverage: {min: 0.98}
+  dog_odom_coverage: {min: 0.98}
+  fastlio_coverage: {min: 0.98}
+  ate_rmse_m: {max: 0.025}
+  ate_p95_m: {max: 0.04}
+  ate_max_m: {max: 0.06}
+  ate_rmse_rad: {max: 0.02}
+  ate_p95_rad: {max: 0.04}
+  ate_max_rad: {max: 0.06}
+  rpe_2s_rmse_m: {max: 0.03}
+  rpe_2s_rmse_rad: {max: 0.02}
+
+nominal_multiroom:
+  rpe_1m_rmse_m: {max: 0.025}
+  rpe_1m_rmse_rad: {max: 0.02}
+  false_degenerate_rate: {max: 0.02}
+
+degenerate_corridor:
+  # The odometer accumulates 5 cm of unobservable drift over 20 m.
+  ate_rmse_m: {max: 0.045}
+  ate_p95_m: {max: 0.065}
+  ate_max_m: {max: 0.08}
+  rpe_1m_rmse_m: {max: 0.025}
+  rpe_1m_rmse_rad: {max: 0.02}
+  max_longitudinal_correction_m: {max: 0.01}
+  precision: {min: 0.98}
+  recall: {min: 0.98}
+
+backwards_reloc_150deg:
+  relocalization_success_rate: {min: 1}
+  convergence_frames: {max: 3}
+
+sensor_fault_burst:
+  bad_first_odom_rejected: {min: 1}
+  command_coverage: {min: 1}
+  scan_timeout_attempts: {min: 2}
+  lost_attempts: {min: 2}
+  fault_recovery: {min: 1}
+  interlock_block_rate: {min: 1}
+  unsafe_releases: {max: 0}
+
+omni_vel_and_estop:
+  command_coverage: {min: 1}
+  control_samples: {min: 55}
+  vx_rmse: {max: 0.10}
+  vy_rmse: {max: 0.045}
+  wz_rmse: {max: 0.14}
+  accel_violation_rate: {max: 0.02}
+  jerk_violation_rate: {max: 0.02}
+  watchdog_ms: {min: 350, max: 450}
+  estop_latency_ms: {min: 0, max: 50}
+  estop_attempts: {min: 3}
+  estop_recovery: {min: 1}
+  interlock_block_rate: {min: 1}
+  unsafe_releases: {max: 0}
