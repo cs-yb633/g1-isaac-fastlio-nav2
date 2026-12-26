@@ -1,0 +1,30 @@
+[Unit]
+Description=G1 Orin navigation and Foxglove (dry_run=true, enable_motion=false)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=g1-nav
+WorkingDirectory=/opt/g1-nav/deploy/orin_arm64
+# check_orin_env.sh verifies the resolved launch arguments before each start.
+ExecStartPre=/usr/bin/bash ./check_orin_env.sh --service
+ExecStart=/usr/bin/docker compose --env-file .env -f compose.orin.yaml up --no-build --pull never --abort-on-container-exit
+ExecStop=/usr/bin/docker compose --env-file .env -f compose.orin.yaml down --timeout 30
+Restart=always
+RestartSec=10
+TimeoutStartSec=90
+TimeoutStopSec=75
+NoNewPrivileges=true
+UMask=0027
+# Compose rotates container logs. The host's journald policy manages the unit.
+StandardOutput=journal
+StandardError=journal
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=500
+
+[Install]
+WantedBy=multi-user.target

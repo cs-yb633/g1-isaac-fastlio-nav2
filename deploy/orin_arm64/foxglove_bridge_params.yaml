@@ -1,0 +1,39 @@
+foxglove_bridge:
+  ros__parameters:
+    # Internal hop only. Studio connects to the paced gateway on 127.0.0.1:8765.
+    address: "127.0.0.1"
+    port: 8766
+    capabilities: ["clientPublish"]
+    sysinfo: false
+    remote_access: false
+    include_hidden: false
+    use_sim_time: false
+    num_threads: 2
+    min_qos_depth: 1
+    max_qos_depth: 4
+    message_backlog_size: 32
+    service_whitelist: ["(?!)"]
+    param_whitelist: ["(?!)"]
+    asset_uri_allowlist: ["(?!)"]
+    topic_whitelist:
+      - "^/tf$"
+      - "^/tf_static$"
+      - "^/map$"
+      - "^/g1/map_cloud$"
+      - "^/g1/obstacle_cloud$"
+      - "^/local_costmap/costmap$"
+      - "^/scan$"
+      - "^/plan$"
+      - "^/trajectories$"
+      - "^/g1/collision_stop_polygon$"
+      - "^/cmd_vel$"
+      - "^/odom$"
+      - "^/g1/localization_status$"
+      - "^/g1/motion_status$"
+      - "^/g1/e_stop$"
+      - "^/initialpose$"
+      - "^/goal_pose$"
+    client_topic_whitelist:
+      - "^/g1/e_stop$"
+      - "^/initialpose$"
+      - "^/goal_pose$"
