@@ -103,3 +103,11 @@ def test_projection_then_filtering_keeps_surface_and_discards_flying_pixel():
 def test_invalid_filter_config(kwargs):
     with pytest.raises(ValueError):
         DepthConfig(**kwargs)
+
+
+def test_self_mask_and_range_reference_follow_feet_preserving_measured_z():
+    points = np.array([[0.20, 0.30, 0.40], [2.97, 0., 0.50], [0.2, 0., 0.4]])
+    config = DepthConfig(min_neighbors=0)
+    assert not len(filter_points(points, config))
+    clean = filter_points(points, config, foot_z=0.4)
+    np.testing.assert_allclose(clean, points[:2])

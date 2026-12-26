@@ -83,14 +83,20 @@ class DepthConfig:
             raise ValueError("min_neighbors must be a non-negative integer")
 
 
-def filter_points(points, config=DepthConfig()) -> np.ndarray:
+def filter_points(points, config=DepthConfig(), *, foot_z=None) -> np.ndarray:
     """Filter base_footprint XYZ, retaining both ground and below-ground returns."""
     points = np.asarray(points, dtype=float).reshape(-1, 3)
     x, y, z = points.T
+    # Moving on a ramp shifts the feet relative to the planar TF origin.
+    # Keep the actual observations in base_footprint for publication.
+    if foot_z is not None:
+        if not np.isfinite(foot_z):
+            raise ValueError("Invalid foot height")
+        z = z - foot_z
     # Separate foot and upper-body half-extents leave the 0.30 m band visible.
     feet = (np.abs(x) <= config.foot_x) & (np.abs(y) <= config.foot_y) & (z <= 0.22)
     body = (np.abs(x) <= config.body_x) & (np.abs(y) <= config.body_y) & (z > 0.22)
-    in_range = np.einsum("ij,ij->i", points, points) <= config.max_range ** 2
+    in_range = x * x + y * y + z * z <= config.max_range ** 2
     points = points[in_range & ~feet & ~body]
     if not len(points):
         return points
