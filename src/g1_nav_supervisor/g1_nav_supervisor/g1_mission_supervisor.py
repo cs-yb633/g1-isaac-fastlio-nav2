@@ -1,6 +1,6 @@
 """ROS adapter for the G1 safety policy. Never sends a goal or a velocity."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import json
 import time
 
@@ -31,10 +31,11 @@ class G1MissionSupervisor(Node):
         self._cancel = CancelClient(self)
         self._loc = self._motion = None
         self._stop = False
+        self._fsm_after_ns = 0
         self._last_stop = None
         self._counts = dict(transitions=0, resets=0, reset_denied=0, soft_stops=0)
         self._beats = {name: Heartbeat() for name in
-                       ("localization", "motion", "scan", "odom", "nav_status", "e_stop")}
+                       ("localization", "motion", "fsm", "scan", "odom", "nav_status", "e_stop")}
         self._health_pub = self.create_publisher(String, "/g1/system_health", 10)
         self._stop_pub = self.create_publisher(Bool, "/g1/e_stop", 10)
         self.create_subscription(String, "/g1/localization_status", self._on_loc, 10)
@@ -73,6 +74,8 @@ class G1MissionSupervisor(Node):
             motion = parse_motion(msg.data)
             if motion.e_stop and not (self._motion and self._motion.e_stop):
                 self._stop = True
+            if motion.fsm_valid and not self._record("fsm", motion.fsm_stamp_ns):
+                motion = replace(motion, fsm_valid=False)
             self._motion = motion
         except (ValueError, RecursionError):
             self._motion = None
@@ -83,6 +86,7 @@ class G1MissionSupervisor(Node):
         if self._stop and not msg.data:
             # A pre-stop executor report cannot confirm the operator's clear.
             self._motion = None
+            self._fsm_after_ns = self.get_clock().now().nanoseconds
             self._last_stop = None
         self._stop = msg.data
         self._evaluate()
@@ -128,6 +132,7 @@ class G1MissionSupervisor(Node):
             localization=self._loc, motion=self._motion, e_stop=self._stop,
             localization_age_ns=ages["localization"], motion_age_ns=ages["motion"],
             scan_age_ns=ages["scan"], odom_age_ns=ages["odom"],
+            fsm_age_ns=ages["fsm"], fsm_after_ns=self._fsm_after_ns,
             goal_active=self._cancel.goal_active, cancel_pending=self._cancel.pending,
             cancel_overdue=self._cancel.overdue(now),
         )

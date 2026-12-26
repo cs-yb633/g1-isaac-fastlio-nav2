@@ -16,14 +16,17 @@ from std_msgs.msg import Bool, String
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
 from g1_nav_supervisor.g1_preflight_check import main
-from g1_nav_supervisor.online_checker import _observe, _Stream, _localization
+from g1_nav_supervisor.online_checker import _observe, _Stream, _localization, _motion
 
 
 def test_cli_offline_and_json(tmp_path, capsys):
     src = Path(__file__).resolve().parents[2]
     params = src / "g1_nav_bringup/config/nav2_mppi_stvl_params.yaml"
     (tmp_path / "map.pgm").write_bytes(b"P5\n2 1\n255\n\xfe\x00")
-    (tmp_path / "map_3d.pcd").write_text("POINTS 1\nDATA ascii\n0 0 0\n")
+    (tmp_path / "map_3d.pcd").write_text(
+        "FIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nWIDTH 10\nHEIGHT 1\nPOINTS 10\nDATA ascii\n"
+        + "".join(f"{i} 0 0\n" for i in range(10))
+    )
     grid = tmp_path / "map.yaml"
     grid.write_text("image: map.pgm\nresolution: 1\norigin: [0,0,0]\nnegate: 0\n"
                     "occupied_thresh: 0.65\nfree_thresh: 0.196\n")
@@ -44,7 +47,7 @@ def test_cli_offline_and_json(tmp_path, capsys):
 
 
 def test_cli_combined_missing_inputs_and_ros_failure(tmp_path, monkeypatch):
-    def failed(_duration):
+    def failed(_duration, _params):
         raise RuntimeError("graph unavailable")
 
     monkeypatch.setattr("g1_nav_supervisor.online_checker.check_online", failed)
@@ -95,8 +98,22 @@ def graph():
         rclpy.shutdown()
 
 
-@pytest.mark.parametrize("healthy", [True, False])
-def test_preflight_reads_live_graph_and_never_calls_cancel(graph, healthy):
+RAW = "/g1/obstacle_cloud"
+FUSED = "/g1/fused_obstacle_cloud"
+
+
+@pytest.mark.parametrize("healthy,cloud_topic,configured,live,expected", [
+    (True, RAW, None, None, set()),
+    (False, RAW, None, None, None),
+    (True, FUSED, (FUSED,), None, set()),
+    (True, FUSED, None, FUSED, set()),
+    (True, RAW, (FUSED,), None, {FUSED}),
+    (True, RAW, None, FUSED, {FUSED}),
+    (True, RAW, (RAW, FUSED), None, {FUSED}),
+    (True, RAW, (RAW,), FUSED, {"STVL topics"}),
+])
+def test_preflight_reads_live_graph_and_never_calls_cancel(
+        graph, healthy, cloud_topic, configured, live, expected):
     peer, reader = graph
     requests = []
     peer.create_service(CancelGoal, "navigate_to_pose/_action/cancel_goal",
@@ -109,7 +126,7 @@ def test_preflight_reads_live_graph_and_never_calls_cancel(graph, healthy):
         static.sendTransform(_transform("robot_center", "livox_frame", stamp))
     odom = peer.create_publisher(Odometry, "odom", 5)
     scan = peer.create_publisher(LaserScan, "scan", 5)
-    cloud = peer.create_publisher(PointCloud2, "g1/obstacle_cloud", 5)
+    cloud = peer.create_publisher(PointCloud2, cloud_topic.lstrip("/"), 5)
     loc = peer.create_publisher(String, "g1/localization_status", 5)
     motion = peer.create_publisher(String, "g1/motion_status", 5)
     health = peer.create_publisher(String, "g1/system_health", 5)
@@ -133,20 +150,48 @@ def test_preflight_reads_live_graph_and_never_calls_cancel(graph, healthy):
         loc.publish(String(data=json.dumps(dict(
             state="TRACKING" if healthy else "LOST", tf_valid=True, stamp_ns=now.nanoseconds))))
         motion.publish(String(data=json.dumps(dict(
-            e_stop=False, fsm_id=801 if healthy else None, last_result="idle"))))
+            e_stop=False, fsm_id=801 if healthy else None, last_result="idle",
+            fsm_valid=healthy, fsm_stamp_ns=now.nanoseconds))))
         health.publish(String(data=json.dumps(dict(
             state="READY" if healthy else "ESTOP_LATCHED", allow_new_goals=healthy,
             stamp_ns=now.nanoseconds))))
         stop.publish(Bool(data=not healthy))
 
     peer.create_timer(0.04, publish)
-    result = _observe(reader, 0.7)
+    costmap = rclpy.create_node("local_costmap", namespace=peer.get_namespace())
+    try:
+        if live:
+            costmap.create_subscription(PointCloud2, live.lstrip("/"), lambda msg: None, 5)
+        result = _observe(reader, 0.7, configured)
+    finally:
+        costmap.destroy_node()
     failed = {c["name"] for c in result if not c["ok"]}
     if healthy:
-        assert not failed, result
+        assert failed == expected, result
     else:
         assert {"/g1/e_stop", "/g1/localization_status", "/g1/motion_status",
                 "/g1/system_health", "TF robot_center -> livox_frame"} <= failed
     assert not requests
     publishers = peer.get_publisher_names_and_types_by_node("reader", reader.get_namespace())
     assert not {topic for topic, _ in publishers} - {"/parameter_events", "/rosout"}
+
+
+@pytest.mark.parametrize("data", [
+    {}, {"fsm_stamp_ns": 5, "fsm_valid": False}, {"fsm_valid": True},
+    {"fsm_stamp_ns": 1, "fsm_valid": True}, {"fsm_stamp_ns": 500_000_003, "fsm_valid": True},
+])
+def test_online_motion_rejects_missing_invalid_old_and_future_samples(data):
+    msg = String(data=json.dumps(dict(fsm_id=500, e_stop=False, last_result="idle", **data)))
+    stream = _Stream(1, 0.5, _motion)
+    stream.receive(msg, 500_000_002)
+    assert stream.fault
+
+
+def test_online_motion_rejects_hardware_replay():
+    msg = String(data=json.dumps(dict(fsm_id=801, e_stop=False, last_result="idle",
+                                      fsm_valid=True, fsm_stamp_ns=5)))
+    stream = _Stream(1, 0.5, _motion)
+    stream.receive(msg, 6)
+    assert not stream.fault
+    stream.receive(msg, 7)
+    assert "duplicate" in stream.fault

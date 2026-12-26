@@ -6,6 +6,7 @@ import time
 
 from geometry_msgs.msg import Twist
 import rclpy
+from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
@@ -95,6 +96,7 @@ class G1CmdVelExecutor(Node):
             max_dec_wz=float(self.get_parameter("max_dec_wz").value),
         )
         self._watchdog = VelocityWatchdog(timeout)
+        clock = self.get_clock()
         self._command_sink = LocoCommandSink(
             dry_run=self._dry_run,
             enable_motion=self._enable_motion,
@@ -102,6 +104,7 @@ class G1CmdVelExecutor(Node):
             command_duration=timeout,
             allowed_fsm_ids=allowed_fsm_ids,
             fsm_check_interval=fsm_check_interval,
+            fsm_clock_ns=lambda: clock.now().nanoseconds,
         )
         self._require_localization = self.declare_parameter("require_localization", False).value
         self._health_stamp = 0
@@ -149,8 +152,11 @@ class G1CmdVelExecutor(Node):
         self._timer = self.create_timer(
             self.CONTROL_LOOP_SECONDS, self._on_control_tick
         )
+        self._last_status = None
+        self._last_status_time = float("-inf")
         self._status_timer = self.create_timer(
-            self.STATUS_PERIOD_SECONDS, self._publish_status
+            self.CONTROL_LOOP_SECONDS, self._publish_status,
+            clock=Clock(clock_type=ClockType.STEADY_TIME),
         )
 
     def _now_seconds(self) -> float:
@@ -190,6 +196,8 @@ class G1CmdVelExecutor(Node):
             self._e_stop = True
             self._safe_stop_robot("E-STOP ENGAGED")
         elif not msg.data and self._e_stop:
+            if not self._dry_run:
+                self._command_sink.invalidate_fsm()
             self._e_stop = False
             self.get_logger().warning("E-STOP CLEARED: awaiting new /cmd_vel")
 
@@ -295,6 +303,9 @@ class G1CmdVelExecutor(Node):
                 self._motion_active = False
             else:
                 result = self._command_sink.apply(ramped)
+                if result == "fsm_rejected":
+                    self._safe_stop_robot("FSM unavailable or not walking")
+                    return
                 self._motion_active = True
         except Exception as error:  # noqa: BLE001
             self._last_result = "error"
@@ -315,11 +326,19 @@ class G1CmdVelExecutor(Node):
             self._last_command_log_time = now
 
     def _publish_status(self) -> None:
+        sample = self._command_sink.fsm_sample()
+        now = time.monotonic()
+        status = (sample.stamp_ns, self._e_stop, self._last_result == "error")
+        if status == self._last_status and now - self._last_status_time < self.STATUS_PERIOD_SECONDS:
+            return
+        self._last_status, self._last_status_time = status, now
         payload = {
             "dry_run": self._dry_run,
             "enable_motion": self._enable_motion,
             "e_stop": self._e_stop,
-            "fsm_id": self._command_sink.current_fsm_id,
+            "fsm_id": sample.fsm_id,
+            "fsm_valid": sample.fsm_id is not None,
+            "fsm_stamp_ns": sample.stamp_ns,
             "allowed_fsm_ids": list(self._command_sink.allowed_fsm_ids),
             "last_result": self._last_result,
             "vx": round(self._ramp.current.vx, 4),
@@ -329,6 +348,11 @@ class G1CmdVelExecutor(Node):
         msg = String()
         msg.data = json.dumps(payload, sort_keys=True)
         self._status_pub.publish(msg)
+
+    def destroy_node(self):
+        if not self._dry_run:
+            self._command_sink.close()
+        return super().destroy_node()
 
     def shutdown_stop(self) -> None:
         self._safe_stop_robot("executor shutdown")

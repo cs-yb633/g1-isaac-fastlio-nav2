@@ -1,6 +1,7 @@
 """Regression checks for the project map format, named waypoints and V2 safety settings."""
 
 import math
+import struct
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,10 @@ def files(tmp_path):
         negate=0, free_thresh=0.196, occupied_thresh=0.65,
     )))
     pcd = tmp_path / "map_3d.pcd"
-    pcd.write_text("FIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nPOINTS 1\nDATA ascii\n0 0 0\n")
+    pcd.write_text(
+        "FIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nWIDTH 10\nHEIGHT 1\nPOINTS 10\nDATA ascii\n"
+        + "".join(f"{i} 0 0\n" for i in range(10))
+    )
     waypoints = tmp_path / "default.yaml"
     waypoints.write_text("waypoints:\n  dock: {frame_id: map, x: -0.75, y: -1.75, yaw: 0}\n")
     params = tmp_path / "nav2.yaml"
@@ -97,6 +101,7 @@ def test_missing_and_invalid_inputs_do_not_mask_each_other(files):
 @pytest.mark.parametrize(("key", "value"), [
     ("origin", [0, 0]), ("resolution", 0), ("occupied_thresh", 0.1),
     ("free_thresh", math.inf), ("negate", 2), ("mode", "raw"),
+    ("image", ""), ("negate", False), ("origin", [4.01e24, 0, 0]), ("resolution", 4.01e24),
 ])
 def test_invalid_grid_metadata(files, key, value):
     meta = yaml.safe_load(files[0].read_text())
@@ -131,3 +136,81 @@ def test_v2_safety_regressions(files, key, value):
     target[path[-1]] = value
     files[3].write_text(yaml.safe_dump(config))
     assert set(failures(files)) == {"nav2"}
+
+
+@pytest.mark.parametrize("names,changes,ok", [
+    ("fused_obstacles", {}, True),
+    ("fused_obstacles mid360_3d_obstacles", {}, True),
+    ("  ", {}, False),
+    ("unknown", {}, False),
+    ("mid360_3d_obstacles unknown", {}, False),
+    ("mid360_3d_obstacles fused_obstacles", {"marking": False}, False),
+    ("fused_obstacles", {"enabled": False}, False),
+    ("fused_obstacles", {"topic": "/g1/obstacle_cloud"}, False),
+    ("fused_obstacles", {"data_type": "LaserScan"}, False),
+    ("fused_obstacles", {"marking": "true"}, False),
+    ("fused_obstacles", None, False),
+])
+def test_only_active_stvl_sources_may_supply_obstacles(files, names, changes, ok):
+    config = yaml.safe_load(files[3].read_text())
+    layer = config["local_costmap"]["local_costmap"]["ros__parameters"]["stvl_layer"]
+    layer["observation_sources"] = names
+    if changes is not None:
+        layer["fused_obstacles"] = dict(
+            topic="/g1/fused_obstacle_cloud", data_type="PointCloud2", marking=True
+        )
+        layer["fused_obstacles"].update(changes)
+    if "mid360_3d_obstacles" not in names:
+        del layer["mid360_3d_obstacles"]
+    files[3].write_text(yaml.safe_dump(config))
+    assert ("nav2" not in failures(files)) == ok
+
+
+def test_missing_image_and_invalid_pcd_both_block_preflight(files):
+    grid, pcd, *_ = files
+    grid.write_text(grid.read_text().replace("grid/test.pgm", "absent.pgm"))
+    pcd.write_text("invalid PCD\n")
+    assert set(failures(files)) == {"map", "pcd"}
+    pcd.write_bytes(b"")
+    assert set(failures(files)) == {"map", "pcd"}
+
+
+@pytest.mark.parametrize("old,new", [
+    ("FIELDS x y z", "FIELDS x y x"), ("TYPE F F F", "TYPE F F"),
+    ("SIZE 4 4 4", "SIZE 4 8 3"), ("WIDTH 10", "WIDTH 12"),
+    ("POINTS 10", "POINTS 0"), ("POINTS 10", "POINTS 10\nPOINTS 10"),
+    ("DATA ascii", "DATA binary_compressed"), ("0 0 0", "0 0"),
+    ("0 0 0", "nan 0 0"), ("0 0 0", "0 0 inf"), ("0 0 0", "0 4.01e24 0"),
+    ("0 0 0", "0 0 -1000.01"), ("0 0 0", "0 0 0\n0 0 0"), ("0 0 0", ""),
+])
+def test_invalid_pcd_format_count_or_coordinate(files, old, new):
+    pcd = files[1]
+    pcd.write_text(pcd.read_text().replace(old, new))
+    assert set(failures(files)) == {"pcd"}
+
+
+def test_binary_pcd_validates_every_point_and_exact_size(files):
+    pcd = files[1]
+    header = (b"VERSION 0.7\nFIELDS intensity y z x\nSIZE 1 4 4 4\nTYPE U F F F\n"
+              b"COUNT 1 1 1 1\nWIDTH 5\nHEIGHT 2\nPOINTS 10\nDATA binary\n")
+    first = b"".join(struct.pack("<Bfff", 10, x, 1., 2.) for x in range(9))
+    valid = first + struct.pack("<Bfff", 10, -1000., 0., 1000.)
+    pcd.write_bytes(header + valid)
+    assert not failures(files)
+    for payload in (valid[:-1], valid + b"x", first + struct.pack("<Bfff", 1, 2, 3, 4.01e24),
+                    first + struct.pack("<Bfff", 1, 2, math.nan, 3)):
+        pcd.write_bytes(header + payload)
+        assert set(failures(files)) == {"pcd"}
+
+
+def test_repeated_points_cannot_supply_the_icp_minimum(files):
+    pcd = files[1]
+    header, _ = pcd.read_text().split("DATA ascii\n")
+    pcd.write_text(header + "DATA ascii\n" + "0 0 0\n" * 10)
+    assert "ICP" in failures(files)["pcd"]
+
+
+def test_duplicate_grid_key_is_ambiguous(files):
+    grid = files[0]
+    grid.write_text(grid.read_text() + "resolution: 0.05\n")
+    assert "duplicate" in failures(files)["map"]

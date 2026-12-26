@@ -8,6 +8,7 @@ from typing import Optional
 
 
 WALKING_FSM_IDS = (500, 801)
+FSM_MAX_AGE_NS = 500_000_000
 
 
 class State(str, Enum):
@@ -32,6 +33,8 @@ class MotionStatus:
     e_stop: bool
     fsm_id: Optional[int]
     last_result: str
+    fsm_valid: bool = False
+    fsm_stamp_ns: int = 0
 
 
 def _payload(raw):
@@ -63,7 +66,12 @@ def parse_motion(raw: str) -> MotionStatus:
         if stopped is True:  # Never discard an asserted stop with a malformed FSM field.
             return MotionStatus(True, None, "error")
         raise ValueError("invalid motion status")
-    return MotionStatus(stopped, fsm, result)
+    stamp = data.get("fsm_stamp_ns")
+    allowed = data.get("allowed_fsm_ids", list(WALKING_FSM_IDS))
+    valid = (data.get("fsm_valid") is True and fsm is not None
+             and type(stamp) is int and stamp > 0 and data.get("dry_run", False) is False
+             and isinstance(allowed, list) and fsm in allowed)
+    return MotionStatus(stopped, fsm, result, valid, stamp if valid else 0)
 
 
 @dataclass(frozen=True)
@@ -78,6 +86,8 @@ class Snapshot:
     e_stop: bool = False
     cancel_pending: bool = False
     cancel_overdue: bool = False
+    fsm_age_ns: Optional[int] = None
+    fsm_after_ns: int = 0
 
 
 @dataclass(frozen=True)
@@ -107,6 +117,7 @@ class SupervisorFSM:
         self._degraded_since = None
         self._cause = ()
         self._last_ns = 0
+        self._stopped_sample_ns = 0
 
     def update(self, now_ns: int, sample: Snapshot, *, reset=False) -> Decision:
         """A reset succeeds only if this very snapshot permits an idle READY state."""
@@ -116,6 +127,8 @@ class SupervisorFSM:
         loc, motion = sample.localization, sample.motion
         waiting, hold, faults = [], [], []
         stopped = sample.e_stop or bool(motion and motion.e_stop)
+        if (stopped or sample.cancel_overdue) and motion and motion.fsm_valid:
+            self._stopped_sample_ns = max(self._stopped_sample_ns, motion.fsm_stamp_ns)
         if stopped:
             faults.append("e_stop")
         if sample.cancel_overdue:
@@ -160,6 +173,13 @@ class SupervisorFSM:
                 waiting.append("fsm_unknown")
             elif motion.fsm_id not in WALKING_FSM_IDS:
                 faults.append("fsm_not_walking")
+            elif not motion.fsm_valid:
+                faults.append("fsm_invalid")
+            elif not stopped and motion.fsm_stamp_ns <= max(
+                    sample.fsm_after_ns, self._stopped_sample_ns):
+                faults.append("fsm_before_clear")
+            elif sample.fsm_age_ns is None or not 0 <= sample.fsm_age_ns <= FSM_MAX_AGE_NS:
+                faults.append("fsm_stale")
             if motion.last_result in ("error", "fsm_rejected"):
                 faults.append("motion_" + motion.last_result)
 

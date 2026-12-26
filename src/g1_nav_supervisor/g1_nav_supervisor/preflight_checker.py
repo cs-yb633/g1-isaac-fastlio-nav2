@@ -7,6 +7,8 @@ import re
 
 import yaml
 
+from .pcd_validation import MAX_ABS_POSITION_M, validate_pcd
+
 
 def _require(condition, message):
     if not condition:
@@ -18,10 +20,17 @@ def _number(value):
     return value
 
 
+class _ConfigLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        mapping = super().construct_mapping(node, deep)
+        _require(len(mapping) == len(node.value), "duplicate YAML key")
+        return mapping
+
+
 def _yaml(path):
     path = Path(path)
     _require(path.is_file(), f"YAML file missing: {path}")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = yaml.load(path.read_text(encoding="utf-8"), Loader=_ConfigLoader)
     _require(isinstance(data, dict), f"{path} must contain a YAML mapping")
     return data
 
@@ -39,7 +48,9 @@ def _pgm(path):
     _require(width > 0 and height > 0 and 0 < maximum <= 255, "expected an 8-bit PGM")
     pixels = raw[header.end():]
     if header[1] == b"P2":
-        pixels = bytes(map(int, re.sub(rb"#[^\n]*", b"", pixels).split()))
+        samples = re.sub(rb"#[^\n]*", b"", pixels).split()
+        _require(all(s.isdigit() for s in samples), "invalid ASCII PGM sample")
+        pixels = bytes(map(int, samples))
     _require(len(pixels) == width * height, "PGM raster length mismatch")
     _require(maximum == 255 or max(pixels) <= maximum, "PGM sample above maximum")
     return width, height, maximum, pixels
@@ -81,21 +92,24 @@ def _load_map(path):
     origin = data["origin"]
     _require(isinstance(origin, list) and len(origin) == 3, "expected origin [x, y, yaw]")
     resolution = _number(data["resolution"])
-    _require(resolution > 0, "resolution must be positive")
+    _require(2 ** -126 <= resolution <= MAX_ABS_POSITION_M, "invalid float32 map resolution")
     free, occupied = _number(data["free_thresh"]), _number(data["occupied_thresh"])
     _require(0 <= free < occupied <= 1, "invalid occupancy thresholds")
-    _require(data["negate"] in (0, 1), "negate must be 0 or 1")
+    _require(type(data["negate"]) is int and data["negate"] in (0, 1), "negate must be 0 or 1")
+    _require(isinstance(data["image"], str) and data["image"].strip(), "invalid map image")
     image = Path(path).parent / data["image"]
-    return _Grid(*_pgm(image), tuple(map(_number, origin)), resolution,
-                 data["negate"], free, occupied)
+    origin = tuple(map(_number, origin))
+    raster = _pgm(image)
+    _require(max(map(abs, origin[:2])) <= MAX_ABS_POSITION_M
+             and max(raster[:2]) * resolution <= 2 * MAX_ABS_POSITION_M,
+             "map origin or extent outside the navigation envelope")
+    return _Grid(*raster, origin, resolution, data["negate"], free, occupied)
 
 
 def _check_pcd(path):
     path = Path(path)
     _require(path.is_file(), f"PCD file missing: {path}")
-    with path.open("rb") as stream:
-        _require(stream.read(1), f"empty PCD file: {path}")
-    return f"{path} readable, {path.stat().st_size} bytes"
+    return validate_pcd(path)
 
 
 def _listed(names, name):
@@ -118,6 +132,34 @@ def _rectangle(cm, name, action):
     return -min(xs), max(xs), -min(ys), max(ys)
 
 
+OBSTACLE_TOPICS = {
+    "mid360_3d_obstacles": "/g1/obstacle_cloud",
+    "fused_obstacles": "/g1/fused_obstacle_cloud",
+}
+
+
+def obstacle_topics(config):
+    """Validate only the active STVL sources, including every source in a mixed list."""
+    local = config["local_costmap"]["local_costmap"]["ros__parameters"]
+    layer = local["stvl_layer"]
+    _require(_listed(local["plugins"], "stvl_layer") and layer["enabled"] is True
+             and layer["plugin"] == "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer",
+             "STVL layer missing or disabled")
+    names = layer.get("observation_sources")
+    _require(isinstance(names, str) and names.strip(), "missing STVL observation_sources")
+    topics = []
+    for name in names.split():
+        source = layer.get(name)
+        _require(name in OBSTACLE_TOPICS and isinstance(source, dict)
+                 and source.get("topic") == OBSTACLE_TOPICS[name]
+                 and source.get("data_type") == "PointCloud2"
+                 and source.get("enabled", True) is True and source.get("marking") is True,
+                 f"invalid STVL obstacle marking source: {name}")
+        topics.append(source["topic"])
+    _require(len(topics) == len(set(topics)), "duplicate STVL source")
+    return tuple(topics)
+
+
 def _check_nav2(path):
     config = _yaml(path)
     cm = config["collision_monitor"]["ros__parameters"]
@@ -133,15 +175,7 @@ def _check_nav2(path):
              and 0 < _number(cm["PolygonSlow"]["slowdown_ratio"]) < 1,
              "stop/slowdown zones must cover the rotating G1 footprint")
 
-    local = config["local_costmap"]["local_costmap"]["ros__parameters"]
-    layer = local["stvl_layer"]
-    source = layer["mid360_3d_obstacles"]
-    _require(_listed(local["plugins"], "stvl_layer") and layer["enabled"] is True
-             and layer["plugin"] == "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
-             and "mid360_3d_obstacles" in layer["observation_sources"].split()
-             and source["topic"] == "/g1/obstacle_cloud" and source["data_type"] == "PointCloud2"
-             and source.get("enabled", True) is True and source["marking"] is True,
-             "STVL obstacle marking")
+    obstacle_topics(config)
     planner = config["planner_server"]["ros__parameters"]
     _require(_listed(planner["planner_plugins"], "GridBased")
              and planner["GridBased"]["allow_unknown"] is False,
@@ -173,7 +207,7 @@ def check_offline(map_yaml, pcd, waypoints, params) -> list[dict]:
         try:
             result = check(*args)
         except (OSError, ValueError, TypeError, KeyError, AttributeError,
-                OverflowError, yaml.YAMLError) as exc:
+                OverflowError, RecursionError, yaml.YAMLError) as exc:
             checks.append(dict(name=name, ok=False, detail=str(exc)))
             return None
         detail = result if isinstance(result, str) else str(args[0])

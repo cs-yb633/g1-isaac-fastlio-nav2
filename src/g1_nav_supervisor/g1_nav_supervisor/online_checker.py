@@ -15,7 +15,8 @@ import tf2_ros
 import yaml
 
 from .heartbeats import valid_odom, valid_scan
-from .supervisor_fsm import WALKING_FSM_IDS, parse_localization, parse_motion
+from .preflight_checker import OBSTACLE_TOPICS, _yaml, obstacle_topics
+from .supervisor_fsm import FSM_MAX_AGE_NS, WALKING_FSM_IDS, parse_localization, parse_motion
 
 
 def _check(name, ok, detail):
@@ -42,13 +43,13 @@ def _localization(msg):
 
 def _motion(msg):
     status = parse_motion(msg.data)
-    if (status.e_stop or status.fsm_id not in WALKING_FSM_IDS
+    if (status.e_stop or not status.fsm_valid or status.fsm_id not in WALKING_FSM_IDS
             or status.last_result in ("error", "fsm_rejected")):
         raise ValueError(
-            f"fsm_id={status.fsm_id}, e_stop={status.e_stop}, last_result={status.last_result}"
+            f"fsm_id={status.fsm_id}, valid={status.fsm_valid}, "
+            f"e_stop={status.e_stop}, last_result={status.last_result}"
         )
-    # The executor's motion_status has no source timestamp.
-    return None, f"fsm_id={status.fsm_id}"
+    return status.fsm_stamp_ns, f"fsm_id={status.fsm_id}"
 
 
 def _supervisor(msg):
@@ -130,13 +131,14 @@ def _tf_checks(buffer, ros_ns):
                  buffer.can_transform(chain[0], chain[-1], Time()), "common timestamp")
 
 
-def _observe(node, duration_sec):
+def _observe(node, duration_sec, configured_topics=None):
     streams = {
         "scan": (LaserScan, _Stream(4, 0.35, _sensor)),
         "odom": (Odometry, _Stream(4, 0.35, _sensor)),
-        "g1/obstacle_cloud": (PointCloud2, _Stream(3, 0.5, _sensor)),
+        **{topic.lstrip("/"): (PointCloud2, _Stream(3, 0.5, _sensor))
+           for topic in OBSTACLE_TOPICS.values()},
         "g1/localization_status": (String, _Stream(4, 0.35, _localization)),
-        "g1/motion_status": (String, _Stream(1, 1.2, _motion)),
+        "g1/motion_status": (String, _Stream(1, FSM_MAX_AGE_NS * 1e-9, _motion)),
         "g1/system_health": (String, _Stream(2, 0.6, _supervisor)),
     }
     for name, (msg_type, stream) in streams.items():
@@ -163,7 +165,18 @@ def _observe(node, duration_sec):
         now = time.monotonic()
         ros_ns = node.get_clock().now().nanoseconds
         checks = [_check("/g1/e_stop", not estop, f"stop observed: {estop}")]
+        # Observe both candidates during discovery. A running fusion node can
+        # subscribe to the raw cloud even when STVL uses only the fused output.
+        live = {topic for topic in OBSTACLE_TOPICS.values()
+                if any(sub.node_name == "local_costmap" for sub in
+                       node.get_subscriptions_info_by_topic(topic.lstrip("/")))}
+        if configured_topics and live:
+            checks.append(_check("STVL topics", live == set(configured_topics),
+                                 f"configured {configured_topics}, observed {sorted(live)}"))
+        required = configured_topics or live or (OBSTACLE_TOPICS["mid360_3d_obstacles"],)
         for name, (_, stream) in streams.items():
+            if "/" + name in OBSTACLE_TOPICS.values() and "/" + name not in required:
+                continue
             if name == "g1/system_health" and not stream.count and not node.count_publishers(name):
                 continue  # The standalone supervisor is optional in the V2 launch.
             checks.append(stream.result("/" + name, now - start, now, ros_ns))
@@ -185,13 +198,14 @@ def _observe(node, duration_sec):
         listener.unregister()
 
 
-def check_online(duration_sec):
+def check_online(duration_sec, params=None):
+    topics = obstacle_topics(_yaml(params)) if params is not None else None
     rclpy.init(args=[])
     node = None
     try:
         node = rclpy.create_node("g1_preflight_check", enable_rosout=False,
                                  start_parameter_services=False)
-        return _observe(node, duration_sec)
+        return _observe(node, duration_sec, topics)
     finally:
         if node is not None:
             node.destroy_node()
