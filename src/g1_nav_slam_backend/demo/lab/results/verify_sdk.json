@@ -1,0 +1,15 @@
+{
+  "api_counts": {
+    "7001": 2101,
+    "7105": 2102
+  },
+  "simulated_fsm_ids": [
+    500
+  ],
+  "velocity_pairs": 2100,
+  "cmd_samples_checked": 2201,
+  "max_command_mismatch": 0.0,
+  "sdk_update_hz": 50.0,
+  "last_stop_s": 42.020000000003044,
+  "network_syscalls": 0
+}

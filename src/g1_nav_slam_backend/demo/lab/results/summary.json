@@ -1,0 +1,14 @@
+{
+  "samples": 440,
+  "returns": 5231863,
+  "keyframes": 51,
+  "invalid_pairs": 0,
+  "dropped_pairs": 0,
+  "loops": 7,
+  "map_points": 110098,
+  "ate_raw_m": 0.2480938787670518,
+  "ate_pgo_m": 0.017236247169578153,
+  "injected_end_drift_m": 0.44197816380162813,
+  "first_loop_s": 28.2,
+  "passed": true
+}

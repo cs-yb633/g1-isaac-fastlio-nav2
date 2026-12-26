@@ -1,0 +1,28 @@
+{
+  "mujoco": "3.3.4",
+  "steps": 8804,
+  "frames": 2201,
+  "original_lab_geoms_preserved": 3342,
+  "contact_pairs": [
+    [
+      "ldt_ground__slab",
+      "left_ankle_roll_link"
+    ],
+    [
+      "ldt_ground__slab",
+      "right_ankle_roll_link"
+    ]
+  ],
+  "robot_lab_contacts": 40264,
+  "max_error_time_qpos_qvel": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "solver": "MuJoCo libccd",
+  "hashes": {
+    "lab_full.xml": "f362e9bdd3897f726fcfa6c974a51fd1f8270788c003ed8f5b72fcb7c895ff37",
+    "scene.xml": "e61945b2fdab45babbf46e1e7e9b59f86b328fe83c0e30a14630d92202f91ead",
+    "walk.npz": "12f588f5da02c86a0d5a0ea6e21cb9db1d7f70787a0f223599dd2fb9a125e5ef"
+  }
+}

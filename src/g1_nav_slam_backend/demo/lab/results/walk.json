@@ -1,0 +1,68 @@
+{
+  "physics": "MuJoCo 3.3.4",
+  "model": "lab_full 1.2.0 + G1 29DoF",
+  "wall_sec": 3.672771124052815,
+  "duration": 44.02000000000407,
+  "sim_steps": 8804,
+  "output_frames": 2201,
+  "nominal_length_m": 12.191149780902688,
+  "progress_m": 12.155000000000012,
+  "pelvis_path_m": 13.35335334020911,
+  "end_distance_to_start_m": 0.025999649114210224,
+  "end_distance_to_lane_origin_m": 0.03783420864577179,
+  "yaw_error_deg": 5.364810843056726,
+  "turn_deg": -354.6351891569433,
+  "pelvis_min_height_m": 0.7362376463256532,
+  "max_roll_pitch_deg": [
+    5.15093966076582,
+    8.300150927605339
+  ],
+  "foot_landings": [
+    61,
+    61
+  ],
+  "unexpected_contact": [],
+  "start": [
+    5.678703287150623,
+    1.9354547798047073
+  ],
+  "end": [
+    5.700009697138366,
+    1.9205544896230953
+  ],
+  "stopped": 42.020000000003044,
+  "bounds": [
+    [
+      4.49811046608616,
+      -0.5566452021801866
+    ],
+    [
+      9.171644483747155,
+      1.9664282864386367
+    ]
+  ],
+  "unitree": {
+    "sdk_pin": "65691c8a8bc53b98d3976dba4dbf9d5d20b2e7f5",
+    "sender": "LocoCommandSink + UnitreeLocoBackend",
+    "receiver": "LocoClient + in-process IDL transport",
+    "fsm": 500,
+    "limits": [
+      0.35,
+      0.14,
+      0.55
+    ],
+    "command_duration_s": 0.35,
+    "max_abs_cmd": [
+      0.3499999940395355,
+      0.059548959136009216,
+      0.35642269253730774
+    ],
+    "update_hz": 50.000000000001066,
+    "counts": {
+      "GetFsmId": 2101,
+      "SetVelocity": 2102,
+      "nonzero_velocity": 2010,
+      "StopMove": 1
+    }
+  }
+}
