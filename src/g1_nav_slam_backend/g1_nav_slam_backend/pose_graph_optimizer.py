@@ -12,6 +12,8 @@ from scipy.sparse.linalg import spsolve
 
 from g1_nav_localization.icp_3d_logic import se2_to_matrix
 
+from .keyframe_store import check_coordinates
+
 
 @dataclass(frozen=True, eq=False)
 class PoseEdge:
@@ -232,6 +234,7 @@ def _check_poses(keyframes, optimized_poses):
     poses = np.asarray(optimized_poses, dtype=float)
     if poses.shape != (len(keyframes), 3) or not np.isfinite(poses).all():
         raise ValueError("Expected one finite SE(2) pose per keyframe")
+    check_coordinates(poses[:, :2], "Optimized XY")
     return poses
 
 
@@ -265,8 +268,10 @@ def rebuild_global_pcd(keyframes, optimized_poses, voxel_size: float = 0.05) -> 
         frame = keyframes[index]
         transform = se2_to_matrix(x, y, yaw, frame.z)
         points = np.asarray(frame.points, dtype=float)
-        points = points[np.isfinite(points).all(axis=1)]
-        chunks.append(points @ transform[:3, :3].T + transform[:3, 3])
+        world = points @ transform[:3, :3].T + transform[:3, 3]
+        # Validate before integer voxel conversion or averaging can hide an outlier.
+        check_coordinates(world, f"Map XYZ at keyframe {index}")
+        chunks.append(world)
         count += len(points)
         if not voxel_size or (count < 131072 and index + 1 < len(poses)):
             continue
