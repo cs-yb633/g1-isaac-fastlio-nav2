@@ -96,9 +96,13 @@ def _loss(squared, loops, kernel, delta):
         rho[tail] = 2.0 * delta * norm - delta**2
         weights[tail] = delta / norm
     else:
-        scaled = squared[loops] / delta**2
-        rho[loops] = delta**2 * np.log1p(scaled)
-        weights[loops] = 1.0 / (1.0 + scaled)
+        # Revisit edges are sparse. Evaluate the loss and its derivative
+        # together in scalar double precision, including single-edge fits.
+        scale2 = delta * delta
+        for k in np.flatnonzero(loops):
+            ratio = float(squared[k]) / scale2
+            rho[k] = scale2 * math.log1p(ratio)
+            weights[k] = 1.0 / (1.0 + ratio)
     return float(np.sum(rho)), weights
 
 

@@ -8,8 +8,21 @@ import pytest
 from g1_nav_slam_backend.backend import PgoConfig
 from g1_nav_slam_backend.keyframe_store import Keyframe
 from g1_nav_slam_backend.pose_graph_optimizer import (
-    PoseEdge, SE2Model, optimize_pose_graph, rebuild_global_pcd, relative_pose,
+    PoseEdge, SE2Model, _loss, optimize_pose_graph, rebuild_global_pcd, relative_pose,
 )
+
+
+@pytest.mark.parametrize("loop_count", [1, 3])
+def test_cauchy_loss_and_derivative_only_change_loop_rows(loop_count):
+    # Include nearly perfect and distant revisits alongside odometry.
+    for ratio in (1e-12, 1., 400., 625.):
+        squared = np.full(120 + loop_count, 9. * ratio)
+        loops = np.arange(len(squared)) >= 120
+        cost, weights = _loss(squared, loops, "cauchy", 3.)
+        expected = 120 * 9. * ratio + loop_count * 9. * math.log1p(ratio)
+        assert cost == pytest.approx(expected, rel=1e-13, abs=1e-24)
+        np.testing.assert_array_equal(weights[~loops], 1.)
+        np.testing.assert_allclose(weights[loops], 1. / (1. + ratio), rtol=1e-14)
 
 
 def _corridor(drift, side, num_loops):
@@ -58,7 +71,9 @@ def test_single_revisit_recovers_120m_corridor(kernel, side, drift):
     assert _ate(odom, truth) > 0.85
     result = optimize_pose_graph(odom, edges, kernel=kernel)
     assert result.converged and result.iterations > 0
-    assert result.accepted_loops == (edges[-1],) and not result.rejected_loops
+    assert result.accepted_loops == (edges[-1],) and not result.rejected_loops, (
+        result.iterations, _ate(result.poses, truth), result.poses[-1],
+    )
     np.testing.assert_array_equal(result.poses[0], odom[0])
     assert _ate(result.poses, truth) < 0.05
 
@@ -72,7 +87,9 @@ def test_cauchy_revisit_near_the_translation_gate(side):
     assert 2.90 < np.linalg.norm(error[:2]) < 3.0
     result = optimize_pose_graph(odom, edges, kernel="cauchy")
     assert result.converged and 0 < result.iterations <= 40
-    assert result.accepted_loops == (edges[-1],) and not result.rejected_loops
+    assert result.accepted_loops == (edges[-1],) and not result.rejected_loops, (
+        result.iterations, _ate(result.poses, truth), result.poses[-1],
+    )
     np.testing.assert_array_equal(result.poses[0], odom[0])
     assert _ate(result.poses, truth) < 0.05
 
