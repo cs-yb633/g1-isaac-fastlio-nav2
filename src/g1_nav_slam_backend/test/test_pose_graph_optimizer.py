@@ -63,6 +63,20 @@ def test_single_revisit_recovers_120m_corridor(kernel, side, drift):
     assert _ate(result.poses, truth) < 0.05
 
 
+@pytest.mark.parametrize("side", [-1, 1])
+def test_cauchy_revisit_near_the_translation_gate(side):
+    # Initial loop residual is over 70 sigma. Cauchy IRLS from odometry
+    # alone can converge on its flat tail and discard this valid revisit.
+    truth, odom, edges = _corridor(2.95, side, num_loops=1)
+    error = relative_pose(odom[0], odom[-1]) - edges[-1].measurement
+    assert 2.90 < np.linalg.norm(error[:2]) < 3.0
+    result = optimize_pose_graph(odom, edges, kernel="cauchy")
+    assert result.converged and 0 < result.iterations <= 40
+    assert result.accepted_loops == (edges[-1],) and not result.rejected_loops
+    np.testing.assert_array_equal(result.poses[0], odom[0])
+    assert _ate(result.poses, truth) < 0.05
+
+
 @pytest.mark.parametrize("kernel", ["huber", "cauchy"])
 def test_three_gross_aliases_and_one_in_gate_outlier_do_not_pull_the_map(kernel):
     truth, odom, edges = _corridor(2.45, -1, num_loops=3)

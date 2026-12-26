@@ -116,8 +116,20 @@ def _solve(initial, indices, measurements, sqrt_info, loops, kernel, delta, limi
         return cost, whitened, np.sqrt(weights)
 
     cost, residual, scale = evaluate(poses)
+    used = 0
+    # A distant but valid revisit can start on the flat tail of Cauchy.
+    # Try one Huber step from the same odometry. Keep it only if it reduces
+    # the requested Cauchy objective, and charge it to the iteration budget.
+    if kernel == "cauchy" and limit > 1 and np.any(scale[loops] < 0.5):
+        trial, _, used = _solve(
+            initial, indices, measurements, sqrt_info, loops, "huber", delta, 1, model,
+        )
+        trial_cost, trial_residual, trial_scale = evaluate(trial)
+        if trial_cost < cost:
+            poses = trial
+            cost, residual, scale = trial_cost, trial_residual, trial_scale
     damping = 1e-4
-    for iteration in range(limit):
+    for iteration in range(used, limit):
         if cost < 1e-18:
             return poses, True, iteration
         left, right = model.jacobians(poses[i], poses[j])
