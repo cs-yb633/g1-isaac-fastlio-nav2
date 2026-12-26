@@ -26,7 +26,7 @@ from g1_nav_localization.fastlio_bridge_logic import quat_to_yaw
 from g1_nav_localization.pcd_io import unpack_xyz_pointcloud2, voxel_downsample
 
 from .backend import LoopClosureBackend, PgoConfig
-from .keyframe_store import Keyframe, KeyframeStore, is_keyframe
+from .keyframe_store import Keyframe, KeyframeStore, check_coordinates, is_keyframe
 
 
 def _local_points(cloud: PointCloud2, quat, yaw: float, voxel_size: float):
@@ -44,7 +44,9 @@ def _local_points(cloud: PointCloud2, quat, yaw: float, voxel_size: float):
         data, cloud.fields, cloud.point_step, cloud.width * cloud.height, cloud.is_bigendian,
     )
     tilt = Rotation.from_euler("z", -yaw) * Rotation.from_quat(quat)
-    points = voxel_downsample(tilt.apply(points), voxel_size)
+    points = tilt.apply(points)
+    check_coordinates(points, "Local XYZ")
+    points = voxel_downsample(points, voxel_size)
     if len(points) < 10:
         raise ValueError("Insufficient finite XYZ returns")
     return points
@@ -130,12 +132,13 @@ class G1PgoNode(Node):
         quat = np.array([q.x, q.y, q.z, q.w])
         norm = np.linalg.norm(quat)
         # Match FastLioOdomBridge before a corrupt first sample becomes the fixed anchor.
-        if (any(not math.isfinite(v) or abs(v) > 1000.0 for v in (p.x, p.y, p.z))
-                or not math.isfinite(norm) or abs(norm - 1.) > 0.01):
+        check_coordinates([p.x, p.y, p.z], "Odometry XYZ")
+        if not math.isfinite(norm) or abs(norm - 1.) > 0.01:
             raise ValueError("Invalid odometry position or quaternion")
         # Rotate both the trajectory and the cloud basis if the FAST-LIO
         # initialization frame is tilted or inverted with respect to gravity.
         x, y, z = self._level.apply([p.x, p.y, p.z])
+        check_coordinates([x, y, z], "Leveled XYZ")
         quat = (self._level * Rotation.from_quat(quat)).as_quat()
         yaw = quat_to_yaw(quat)
         pose = np.array([x, y, yaw])

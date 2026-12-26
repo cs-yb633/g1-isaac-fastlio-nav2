@@ -226,11 +226,15 @@ def test_reject_bad_fastlio_pairs_before_anchoring(tmp_path):
         consume(odom, cloud)
         assert node._invalid == 6 and not node._backend.store
 
+        # A position at the limit can still produce a corrupt local scan.
+        # Reject the pair without latching a storage failure or consuming the stamp.
         consume(*_messages(room, 1, 1000., 0.))
+        assert node._invalid == 7 and not node._backend.store
+        consume(*_messages(room + [990., 0., 0.], 1, 1000., 0.))
         odom, cloud = _messages(room, 1, 0., 0.)
         cloud.header.stamp.nanosec += 10000000  # newer cloud, duplicate odometry
         consume(odom, cloud)
-        assert node._invalid == 7
+        assert node._invalid == 8
         np.testing.assert_allclose(node._backend.store.poses, [[1000., 0., 0.]], atol=1e-8)
     finally:
         node.destroy_node()
