@@ -20,6 +20,8 @@ jobs:
       ROS_DOMAIN_ID: "84"
       ROS_LOCALHOST_ONLY: "1"
       OPENBLAS_NUM_THREADS: "1"
+      # Ubuntu 22.04 OpenBLAS 0.3.20 predates Granite Rapids (Xeon 6975P) runners.
+      OPENBLAS_CORETYPE: "Haswell"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
