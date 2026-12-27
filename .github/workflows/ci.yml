@@ -56,7 +56,7 @@ jobs:
         run: |
           source install/setup.bash
           status=0
-          colcon test --return-code-on-test-failure --event-handlers console_direct+ || status=$?
+          colcon test --executor sequential --return-code-on-test-failure --event-handlers console_direct+ || status=$?
           colcon test-result --verbose
           exit "$status"
 
