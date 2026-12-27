@@ -121,18 +121,21 @@ def _solve(initial, indices, measurements, sqrt_info, loops, kernel, delta, limi
 
     cost, residual, scale = evaluate(poses)
     used = 0
-    # A distant but valid revisit can start on the flat tail of Cauchy.
-    # Try one Huber step from the same odometry. Keep it only if it reduces
-    # the requested Cauchy objective, and charge it to the iteration budget.
+    # A distant but valid revisit starts on the flat tail of Cauchy where IRLS
+    # can stall. Warm-start from the convex Huber objective (graduated
+    # non-convexity) and keep it only when it strictly lowers the Cauchy cost.
     if kernel == "cauchy" and limit > 1 and np.any(scale[loops] < 0.5):
-        trial, _, used = _solve(
-            initial, indices, measurements, sqrt_info, loops, "huber", delta, 1, model,
+        warm_limit = max(1, limit // 2)
+        trial, _, warm_steps = _solve(
+            initial, indices, measurements, sqrt_info, loops, "huber", delta, warm_limit, model,
         )
         trial_cost, trial_residual, trial_scale = evaluate(trial)
         if trial_cost < cost:
             poses = trial
             cost, residual, scale = trial_cost, trial_residual, trial_scale
+            used = warm_steps
     damping = 1e-4
+    eye = sparse.eye((len(poses) - 1) * dof, format="csc")
     for iteration in range(used, limit):
         if cost < 1e-18:
             return poses, True, iteration
@@ -144,22 +147,33 @@ def _solve(initial, indices, measurements, sqrt_info, loops, kernel, delta, limi
             shape=(len(i) * dof, len(poses) * dof),
         ).tocsr()[:, dof:]
         gradient = jac.T @ (scale[:, None] * residual).ravel()
-        hessian = (jac.T @ jac).tocsc()
         if np.linalg.norm(gradient, ord=np.inf) < 1e-8:
             return poses, True, iteration
+        # Jacobi column scaling equilibrates translation and yaw blocks so
+        # Marquardt damping and sparse LU remain well-conditioned.
+        col_norm = np.sqrt(np.maximum(np.asarray(jac.multiply(jac).sum(axis=0)).ravel(), 1e-12))
+        inv_col = 1.0 / col_norm
+        jac_scaled = jac @ sparse.diags(inv_col, format="csc")
+        hessian = (jac_scaled.T @ jac_scaled).tocsc()
+        grad_scaled = inv_col * gradient
         for _ in range(12):
-            step = spsolve(hessian + damping * sparse.eye(len(gradient), format="csc"), -gradient)
+            scaled_step = spsolve(
+                hessian + damping * eye, -grad_scaled, permc_spec="MMD_AT_PLUS_A",
+            )
+            step = inv_col * scaled_step
             if not np.isfinite(step).all():
                 raise ArithmeticError("Non-finite pose graph step")
             candidate = poses.copy()
             candidate[1:] = model.update(poses[1:], step.reshape(-1, dof))
             new_cost, new_residual, new_scale = evaluate(candidate)
             # At a stationary point roundoff can raise the objective by a few ulps.
-            if np.max(np.abs(step)) < 1e-7 and new_cost <= cost + 1e-12 * (1.0 + cost):
+            if (damping <= 1.0 and np.max(np.abs(step)) < 1e-7
+                    and new_cost <= cost + 1e-12 * (1.0 + cost)):
                 return poses, True, iteration + 1
             if new_cost <= cost:
                 poses = candidate
-                if cost - new_cost <= 1e-12 * (1.0 + cost):
+                if cost - new_cost <= 1e-12 * (1.0 + cost) and (
+                        damping <= 1.0 or np.max(np.abs(step)) < 1e-7):
                     return poses, True, iteration + 1
                 cost, residual, scale = new_cost, new_residual, new_scale
                 damping = max(damping / 3.0, 1e-12)
