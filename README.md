@@ -24,19 +24,19 @@
 <p align="center">
   <a href="https://raw.githubusercontent.com/cs-yb633/g1-isaac-fastlio-nav2/main/docs/media/g1_pedestrians.mp4"><img src="docs/media/g1_pedestrians.gif" width="864" alt="实验室仿真中，三名行人来回横穿路线，G1 先后停下让行，路面清空后继续走到绿色目标圈。"></a>
   <br>
-  <b>三人横穿，G1 停下让行再出发</b> · MuJoCo 仿真 · 2× 预览<br>
+  <b>三人横穿，G1 停下让行再出发</b> · MuJoCo 仿真 · Blender Cycles 渲染 · 2× 预览<br>
   <a href="https://raw.githubusercontent.com/cs-yb633/g1-isaac-fastlio-nav2/main/docs/media/g1_pedestrians.mp4">▶ 原速视频 · 28 秒</a> ·
   <a href="src/g1_nav_slam_backend/demo/lab/full/pedestrians/README.md">复跑步骤与测试边界</a> ·
   <a href="src/g1_nav_slam_backend/demo/lab/full/pedestrians/results/demo.json">逐帧验收</a>
 </p>
 
-三名行人按各自的节奏走一个来回。只给 Nav2 **一个终点**，途中没有人工暂停或再次下发目标。左上角显示实时激光扫描、蓝色规划线和黄色定位轨迹，底部显示 G1 收到的速度指令。
+三名行人按各自的节奏走一个来回。只给 Nav2 **一个终点**，途中没有人工暂停或再次下发目标。地面蓝色线条为 Nav2 规划路径，橙黄色线条为 G1 定位轨迹，绿色圆环为目标点（沿用原始 MuJoCo 仿真轨迹，由 Blender Cycles 渲染）。
 
 | 横穿初始路线 | 停让后恢复前进 | 人与 G1 最小间隙 | 从规划到成功回执 |
 | :---: | :---: | :---: | :---: |
 | **6 次** | **3 次** | **18.3 cm** | **26.4 s** |
 
-这组往返测试连续三次到达。另一次[更密集的连续折返测试](src/g1_nav_slam_backend/demo/lab/full/pedestrians/results/stress.json)中，行人的右手碰到了 G1 左腕。本页演示均为仿真，行走使用宇树官方 [SDK2 LocoClient](https://github.com/unitreerobotics/unitree_sdk2_python/blob/65691c8a8bc53b98d3976dba4dbf9d5d20b2e7f5/unitree_sdk2py/g1/loco/g1_loco_client.py)，传输端在进程内模拟，未连接真机。
+这组往返测试连续三次到达。另一次[更密集的连续折返测试](src/g1_nav_slam_backend/demo/lab/full/pedestrians/results/stress.json)中，行人的右手碰到了 G1 左腕。本页演示均为仿真，行走使用宇树官方 [SDK2 LocoClient](https://github.com/unitreerobotics/unitree_sdk2_python/blob/65691c8a8bc53b98d3976dba4dbf9d5d20b2e7f5/unitree_sdk2py/g1/loco/g1_loco_client.py)，传输端在仿真进程内模拟。
 
 ## 推车挡路时，G1 如何绕行
 
